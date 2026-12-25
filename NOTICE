@@ -1,0 +1,16 @@
+FoxMusic
+Copyright 2026 安卿辰
+
+本产品（FoxMusic）衍生自以下开源项目，并依 Apache License 2.0 保留其版权、专利、商标与归属声明：
+
+1. cheng8214/LenoMusic — https://github.com/cheng8214/LenoMusic
+   Copyright (c) 2026 cheng8214，Apache-2.0 许可
+   改造内容：项目名称、品牌标识、窗口与关于文案、CLI 文案、配置目录名、图标、构建脚本与文档。
+
+2. cheng8214/LenoLang（含 LenoSDL3、LenoWeb、LenoMusic 音频模块等运行时模块）
+   — https://github.com/cheng8214/LenoLang
+   Copyright (c) 2026 cheng8214，Apache-2.0 许可
+   用途：语言运行时、GUI 框架与打包工具链（工具链单独置于 ../toolchain/，未随本产品二进制修改）。
+
+所有修改过的源文件均在文件头标注「★ FoxMusic 改造」说明。
+本产品已移除原「Leno」名称，不表示原作者对本产品的赞助、认可或背书。

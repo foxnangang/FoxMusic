@@ -1,0 +1,201 @@
+// ★ FoxMusic 改造（2026-12-25）：本文件衍生自 cheng8214/LenoMusic（Apache-2.0），已修改品牌与配置，保留原版权与致谢，详见 NOTICE。
+// songrow.leno — **歌曲行的字段契约**：下标常量 + 具名存取（唯一事实来源 ✓）
+//
+// 为什么单独一个文件：行统一用 `Array[string]`（跨线程行协议是**设计选择**；语言自
+//   2026-10-12 起也支持 struct 深克隆跨线程 —— 见 dl_engine.leno 文件头 ✓），
+//   所以"第几段是什么"这件事只能靠约定。
+//   此前这个约定有**三份副本**：
+//     ① dl_engine.leno 头部（`export const int F_ID` … + 字段表注释 ✓）
+//     ② player.leno / dl_window.leno / FoxMusic.leno 各自抄一份解释（"job[1] =歌名"…）
+//     ③ **三个音源模块直接写裸下标** `row[5]` / `row[9]`（kugou / qq / netease 的 probe_row ✓）
+//   而 ① 改字段顺序时，②③ 不会跟着报错 —— ③ 连常量都没用 ⇒ 纯靠人记 ✗
+//   ⇒ 常量沉到这个**叶子模块**（只 import parsing ⇒ 谁都能 import，不成环 ✓），
+//     大家只认这里；dl_engine 再原样转发一份（`export const int F_ID = srow.F_ID`）
+//     以保住已有的 `eng.F_xxx` 调用（GUI / 下载窗口零改动 ✓）。
+//
+// ⚠ 字段顺序是**界面与落盘共用**的契约：加字段只能在**末尾**追加（中间插入会让
+//   已缓存的行含义错位 ⇒ 静默出错 ✗）。老行缺新字段时一律走 accessor 的默认值
+//   （向后兼容 ✓ 见 dl_engine.srcid 的"缺这一项当 kuwo"）。
+import "./parsing.leno" as parsing
+// ★ 2026-11-09：pad2 改用 `strings.pad_start`（内置模块，无依赖 ⇒ 不破坏"叶子模块不成环"）
+import strings
+
+// ==================== 字段下标（唯一事实来源）====================
+export const int F_ID = 0
+export const int F_NAME = 1
+export const int F_ARTIST = 2
+export const int F_ALBUM = 3
+export const int F_DURATION = 4
+export const int F_EXT = 5
+export const int F_SIZETEXT = 6
+export const int F_BYTES = 7
+// 音源标记："kuwo" / "netease" / "kugou" / "qq"（缺 ⇒ 回落 kuwo，见 dl_engine.srcid ✓）
+export const int F_SRC = 8
+// 直链：搜索时第三方已经取回来的直链，空串 ⇒ 调用方现取（见 dl_engine.songurl ✓）
+export const int F_URL = 9
+
+// ==================== 结构化形态（★ 2026-11-09，P1 记录类型）====================
+// 上面的**行是 wire 形态**，保持不变：搜索侧、音源模块、跨线程握手仍产出 `Array[string]`
+// （跨线程行协议是既有设计，改它会把 5 个音源模块 + 3 个界面全卷进来）。
+//
+// 但**下载子系统内部**改用这个 struct：
+//   · 字段有名字 ⇒ `job.name` 而不是 `job[srow.F_NAME]`
+//   · 字节数是 int ⇒ 不用 `_at_int(row, F_BYTES, 0)`
+//   · 不再需要 `if row.len() <= F_ARTIST` 这类长度防御（字段是编译期保证的）
+//
+// 转换只发生在**一个边界**上：`FoxMusic` 挑完歌、进下载窗口之前做一次
+// `rows.map(srow.from_row)`。之后 `dl_flow` / `dl_window` / `dl_engine` 全程用 SongRow。
+//   ★ 2026-11-30：**必须 export** —— 模块默认文件私有；FoxMusic 的
+//     `Array[srow.SongRow]` 参数与 `to_jobs` 的返回类型都要跨模块引用它（实测不 export
+//     直接报"没有 export" + 连带把返回类型误判成 Array[any]）。
+export struct SongRow {
+    string id = ""
+    string name = ""
+    string artist = ""
+    string album = ""
+    string duration = ""
+    string ext = ""
+    string sizetext = ""
+    int bytes = 0
+    // 音源标记："" ⇒ 调 `dl_engine.srcid` 时回落 kuwo（与行的向后兼容口径一致 ✓）
+    string src = ""
+    string url = ""
+}
+
+// 行 → struct（越界字段给默认值，与 accessor 口径完全一致 ⇒ 老行照样能转）
+//   ★ 2026-11-09：改用**命名参数构造** `new S(f = v, ...)` —— 一条表达式，
+//     不需要"先 new 再逐字段赋值"的临时变量。没列出的字段照样取默认值。
+export func from_row(Array[string] row): SongRow {
+    return new SongRow(
+        id = rowid(row),
+        name = rowname(row),
+        artist = rowartist(row),
+        album = rowalbum(row),
+        duration = rowduration(row),
+        ext = rowext(row),
+        sizetext = rowsizetext(row),
+        bytes = rowbytes(row),
+        src = rowsrc(row),
+        url = rowurl(row))
+}
+
+// struct → 行（回给仍吃行的界面 / 歌词模块用）
+export func to_row(SongRow r): Array[string] {
+    return [r.id, r.name, r.artist, r.album, r.duration, r.ext,
+            r.sizetext, _str(r.bytes), r.src, r.url]
+}
+
+// 行里"有没有这一段"（判断老行 / 新行 ⇒ 决定要不要补默认值 ✓）
+export func has_field(Array[string] row, int field): bool {
+    return field >= 0 and field < row.len()
+}
+
+// ==================== 只读存取（越界给默认值，不抛 ✓）====================
+// 为什么不直接 row[F_NAME]：`F_NAME` 在别处被改过下标时，直接下标会**静默取错段**；
+//   走 accessor 时"含义"与"下标"绑在一起 ✓
+export func rowid(Array[string] row): string { return parsing.at(row, F_ID, "") }
+export func rowname(Array[string] row): string { return parsing.at(row, F_NAME, "") }
+export func rowartist(Array[string] row): string { return parsing.at(row, F_ARTIST, "") }
+export func rowalbum(Array[string] row): string { return parsing.at(row, F_ALBUM, "") }
+export func rowduration(Array[string] row): string { return parsing.at(row, F_DURATION, "") }
+export func rowext(Array[string] row): string { return parsing.at(row, F_EXT, "") }
+export func rowsizetext(Array[string] row): string { return parsing.at(row, F_SIZETEXT, "") }
+export func rowbytes(Array[string] row): int { return parsing.at_int(row, F_BYTES, 0) }
+export func rowsrc(Array[string] row): string { return parsing.at(row, F_SRC, "") }
+export func rowurl(Array[string] row): string { return parsing.at(row, F_URL, "") }
+
+// 字节数的**字符串**形态（行里存的就是字符串 ⇒ 进度消息要原样带走，别转 int 又转回 ✓）
+export func rowbytes_text(Array[string] row): string { return parsing.at(row, F_BYTES, "0") }
+
+// ==================== 搜索页筛选（★ 2026-12-02，用户反馈）====================
+//   q 为空 ⇒ 全部；空格分词，**每个词都要命中**（AND ✓）
+//   支持字段限定：`歌手:周杰伦` / `专辑:...` / `歌名:...`（也认 artist/album/name）
+//   字段名大小写不敏感；中英文冒号都认 ✓
+export func match_filter(Array[string] row, string q): bool {
+    string query = q.trim()
+    if query == "" { return true }
+    // 全角空格也当分隔（中文输入法里很常见 ✓）
+    query = query.replace("　", " ")
+    Array[string] words = strings.split(query, " ")
+    for words to w {
+        string one = _str(w).trim()
+        if one == "" { continue }
+        string field = ""
+        string val = one
+        int k = one.find(":")
+        if k < 0 { k = one.find("：") }
+        if k > 0 {
+            field = one.slice(0, k - 1).to_lower()
+            val = one.slice(k + 1, one.len() - 1)
+        }
+        string hay = ""
+        if field == "歌手" or field == "artist" { hay = rowartist(row) }
+        eif field == "专辑" or field == "album" { hay = rowalbum(row) }
+        eif field == "歌名" or field == "name" or field == "title" { hay = rowname(row) }
+        eif field == "" {
+            hay = rowname(row) + " " + rowartist(row) + " " + rowalbum(row)
+        } else {
+            // 认不出的字段名 ⇒ 把冒号后的部分当普通关键词（别让用户以为筛掉了 ✗）
+            hay = rowname(row) + " " + rowartist(row) + " " + rowalbum(row)
+        }
+        if hay.to_lower().find(val.to_lower()) < 0 { return false }
+    }
+    return true
+}
+
+// ==================== 具名写入（与上面的只读存取对称，2026-11-10）====================
+// 为什么需要：**读**早就走存取函数了，但**写**还在 `row[srow.F_EXT] = ...` ——
+//   ① 字段顺序一调就静默串列（写错位置没有任何提示）；
+//   ② 老行只有 9 项时写第 10 项会越界，所以调用方各自手工
+//      `while row.len() <= F_URL { row.add("") }`（dl_engine 里就有一份）。
+// 这里统一成"越界先补空串再写"，调用方只写字段名。
+// ⚠ 数组按引用传（与既有原地改行的写法一致）⇒ 函数返回 void，改的是同一个数组。
+export func put(Array[string] row, int field, string v) {
+    while row.len() <= field { row.add("") }
+    row[field] = v
+}
+
+export func setid(Array[string] row, string v)       { put(row, F_ID, v) }
+export func setname(Array[string] row, string v)     { put(row, F_NAME, v) }
+export func setartist(Array[string] row, string v)   { put(row, F_ARTIST, v) }
+export func setalbum(Array[string] row, string v)    { put(row, F_ALBUM, v) }
+export func setduration(Array[string] row, string v) { put(row, F_DURATION, v) }
+export func setext(Array[string] row, string v)      { put(row, F_EXT, v) }
+export func setsizetext(Array[string] row, string v) { put(row, F_SIZETEXT, v) }
+export func setbytes(Array[string] row, int n)       { put(row, F_BYTES, _str(n)) }
+export func setsrc(Array[string] row, string v)      { put(row, F_SRC, v) }
+export func seturl(Array[string] row, string v)      { put(row, F_URL, v) }
+
+// ==================== 字节数 → 显示串（列表「大小」列 / 进度分母都用它 ✓）====================
+//   口径与 kuwo_core / netease_core / kugou_core 里那三份 `fmtsize` **完全一致**（"10.32 MB"：
+//   GB/MB 保留两位小数、KB 取整 ✓）—— 为什么在这里再放一份：那三份是各 core 私有的显示实现，
+//   而"补体积"的地方在**引擎层**（逐首补体积），不该为了一个格式化函数
+//   去 import 某个 core ✗ ⇒ 落在**行契约**这个唯一事实来源里最合适 ✓
+//   ⚠ 以后统一到这一处时，那三份要一起改（现在四份同口径，改动要一起改 ⚠）
+//   ★ 2026-12-01：形参改名 `nbytes` —— 原先叫 `bytes` 会**遮蔽内置模块 `bytes`**
+//     （--check 警告：本作用域里 `bytes.某方法` 会被当成对形参的实例方法调用）。
+export func fmtsize(int nbytes): string {
+    if nbytes <= 0 { return "" }
+    if nbytes >= 1073741824 { return fixed2(nbytes, 1073741824, " GB") }
+    if nbytes >= 1048576 { return fixed2(nbytes, 1048576, " MB") }
+    return _str(nbytes / 1024) + " KB"
+}
+
+// 保留两位小数（整数运算，不引浮点 ✓）
+func fixed2(int nbytes, int unit, string suffix): string {
+    int hundredths = nbytes * 100 / unit          // 截断到 0.01
+    return _str(hundredths / 100) + "." + pad2(hundredths % 100) + suffix
+}
+
+// ★ 2026-11-09：改用 `strings.pad_start`（见 kugou_core 的同名说明）✓
+func pad2(int v): string { return strings.pad_start(_str(v), 2, "0") }
+
+// 这一行"有没有歌曲大小"—— 没有就不进结果表（三音源口径一致：没有大小 = 下不了 ✓
+//   判据：格式文本为空 **或** 字节数为 0（任一不满足都算"下不了" ✓）
+//   ⚠ 与旧实现的一处**有意差异**：老实现直接 `row[F_SIZETEXT]` 硬索引，
+//     行短于 8 段时会抛异常；这里越界给默认值 ⇒ 返回 false（安全失败 ✓）。
+//     搜索结果行恒为 10 段，所以线上无差异，只是把"崩"换成"不认" ✓
+export func rowhas_size(Array[string] row): bool {
+    if rowsizetext(row) == "" { return false }
+    return rowbytes(row) > 0
+}

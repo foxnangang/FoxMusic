@@ -1,0 +1,45 @@
+// fox_theme.leno — FoxMusic 浅色主题（Apple 风格：系统灰底 + 白卡片 + Apple 蓝）
+// 全局单例：一次 setTheme，主窗口 / 下载窗口 / 设置与关于浮层 / 右键菜单同步生效。
+import "SDL3" as SDL3
+use SDL3.Theme
+
+export func foxTheme(): Theme {
+    Theme t = SDL3.lightTheme()
+    t.name = "fox-apple-light"
+    // 背景层次：系统灰 → 纯白卡片 / 输入框
+    t.bg        = #F5F5F7FF
+    t.bgAlt     = #ECECF0FF
+    t.bgInput   = #FFFFFFFF
+    t.bgHover   = #E8F0FEFF
+    t.bgSel     = #D2E3FCFF
+    t.bgZebra   = #FAFAFCFF
+    t.bgHeader  = #F5F5F7FF
+    // 文字：近黑 + 系统次要灰
+    t.txt         = #1D1D1FFF
+    t.txtInput    = #1D1D1FFF
+    t.txtOnAccent = #FFFFFFFF
+    t.txtDim      = #86868BFF
+    t.txtHeader   = #6E6E73FF
+    // 强调：Apple 蓝
+    t.accent      = #007AFFFF
+    t.accentFocus = #4DA3FFFF
+    t.accentBright = #007AFFFF
+    // 边框与分隔：发丝灰
+    t.border = #E5E5EAFF
+    t.sep    = #E5E5EAFF
+    t.sb     = #C7C7CCFF
+    // 预设按钮
+    t.btnPrimary = #007AFFFF
+    t.btnSuccess = #007AFFFF
+    t.btnDanger  = #FF3B30FF
+    t.btnWarning = #FF9500FF
+    t.btnDark    = #6E6E73FF
+    // 提示与轻通知
+    t.tipBg   = #FFFFFFFF
+    t.tipTxt  = #1D1D1FFF
+    t.tipBrd  = #D1D1D6FF
+    t.toastBg    = #1D1D1FFF
+    t.toastTxt   = #FFFFFFFF
+    t.toastBrd   = #48484AFF
+    return t
+}
