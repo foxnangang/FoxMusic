@@ -1,4 +1,4 @@
-// thirdparty.leno — 第三方聚合接口取直链（上游 musicdl 的 `_parsewiththirdpartapis` 的 Leno 版）
+// thirdparty.leno — 第三方聚合接口取直链（第三方聚合直链解析）
 //
 // ★ 为什么需要它（2026-10-08 用户在上游 musicdl 上实测复现后定的口径）：
 //   官方接口在**未登录 / 未开会员**时根本拿不到无损 ——

@@ -4,7 +4,7 @@
 //      （参数集：vipver/client/ft/cluster/strategy/
 //        encoding/rformat/mobi/issubtitle/show_copyright_off/pn/rn/all）
 //   ② 取直链：按优先级（nxinxz → haitangw 兜底），都返回 JSON 的 data.url
-//   ③ 下载：libcurl（LenoWeb 的 downloadResume，自带续传与低速超时）
+//   ③ 下载：libcurl（Web 模块 的 downloadResume，自带续传与低速超时）
 //
 // 约定：本文件**不 print、不含 main()、不解析命令行参数** ⇒ 可被 CLI 与 GUI 共用
 import jsons
@@ -289,7 +289,7 @@ func extracturlfrommobi(string body): string {
 
 // ⚠ mobi.s 按 User-Agent 做风控：桌面 Chrome UA（"Mozilla/…AppleWebKit…Chrome/148…"）会拿到
 //   **HTTP 200 + 空 body**，而 okhttp / 短 UA / 无 UA 都能拿到正文。
-//   实测 Python(requests) 用同一个 Chrome UA 也是空 body ⇒ 与 Leno 无关，是服务端策略。
+//   实测 Python(requests) 用同一个 Chrome UA 也是空 body ⇒ 与程序无关，是服务端策略。
 //   musicdl 用 "okhttp/3.10.0" 正是这个原因 ⇒ 这里单独起一个 client 用 okhttp UA，
 //   免得把调用方（搜索用的 Chrome UA）改掉。
 const OFFICIAL_UA = "okhttp/3.10.0"
@@ -422,4 +422,4 @@ export func savepath(SongInfo song, string outdir): string {
 // ==================== ④ 酷我榜单（排行榜） ====================
 // ★ 2026-12-18：榜单页整套退役（用户口径：主要功能就是搜索下载、听歌）⇒
 //   bangmenu / bangurl / bangext / parsebang / bang 全部删除 ✓
-//   （原实现移植自二创 LenoMusic-main；接口取舍与内置菜单表的论证见 git 历史）
+//   （原实现移植自参考实现；接口取舍与内置菜单表的论证见 git 历史）

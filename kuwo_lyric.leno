@@ -10,9 +10,9 @@
 // 响应形态：
 //   "tp=content\r\npath=...\r\nscore=...\r\n\r\n" + zlib( gb18030 的 LRC 文本 )
 //   ⇒ ① 头体分隔是 **CRLFCRLF**（兼容 LFLF）
-//     ② 压缩体是 zlib（前两字节 78 9C），LenoWeb 只有 gunzip（认 gzip 头）与
+//     ② 压缩体是 zlib（前两字节 78 9C），Web 模块 只有 gunzip（认 gzip 头）与
 //        inflateRaw（认裸 deflate）⇒ **剥掉 2 字节 zlib 头再 inflateRaw**
-//     ③ 正文是 **gb18030**（不是 UTF-8！）⇒ 用 LenoWeb 的 web_charset 转码
+//     ③ 正文是 **gb18030**（不是 UTF-8！）⇒ 用 Web 模块 的 web_charset 转码
 //
 // ★ 与上游唯一不同的选择：**不加 `&lrcx=1`**。加了它服务端回的是"逐字时间轴"
 //   打包体（还要 base64+异或第二层，并有 `<0,0>` 译文行的合并逻辑 ⇒ 上游得靠

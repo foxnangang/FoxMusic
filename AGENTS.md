@@ -1,7 +1,6 @@
 # AGENTS.md —— FoxMusic 的默认写法
 
 > 给 AI / 新加入的人。**新代码照这 5 条写**；旧写法见文末"遗留（不要扩散）"。
-> 完整论证见 `Leno/docs/idioms.md`。
 
 | 场景 | 用这个 | 不要 |
 |---|---|---|
@@ -13,7 +12,7 @@
 
 已经存在、不要手写的（标准库 / 本项目薄封装）：
 
-```leno
+```
 strings.pad_start(_str(v), 2, "0")   // 补零（本项目的 pad2 就是它）
 strings.split(s, ",")                // 切分
 strings.lines(s)                     // 按行切

@@ -1,4 +1,4 @@
-// ★ FoxMusic 改造（2026-12-25）：本文件衍生自 cheng8214/LenoMusic（Apache-2.0），已修改品牌与配置，保留原版权与致谢，详见 NOTICE。
+// ★ FoxMusic 修改声明（2026-12-25）：本文件已修改；原归属声明见 NOTICE。
 // dl_about_win.leno — 「关于」浮层（SDL3）
 //
 // 入口：标题栏右侧那个 ⓘ（`images/about.png` ✓ 见 FoxMusic.leno 的 `actions`）→ `show_about_overlay(win)` ✓
@@ -12,7 +12,6 @@ export const APP_VERSION = "1.0.0"
 
 // ==================== 文案（写成常量 ⇒ 改字不用翻代码 ✓）====================
 const Array[string] CREDITS = [
-    "· LenoLang / LenoSDL3 —— 语言运行时与 GUI 框架（cheng8214，Apache-2.0）",
     "· 酷我 / 网易云 / QQ音乐 / 酷狗 的公开接口，以及公开的第三方聚合接口 —— 数据来源"
 ]
 

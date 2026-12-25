@@ -31,7 +31,7 @@
 //      ★ 这条是本源的"副产品"：接它的时候发现语言的 `jsons.decode` **只写 ASCII 码点**（中文被静默丢掉 ✗）
 //      ⇒ 2026-10-09 已在语言侧修好（`src/module/jsons/jsons.c`，含代理对；回归 `assert/test_json.leno` 测试9 ✓）
 //      ⚠ 本源**不再自带**转义还原（曾有个 `unescapeu` 兜底，语言侧修好后**已删** ⇒ 同一件事只留一份 ✓）
-//      ⚠ 因此本源要求 **2026-10-09 之后**的 LenoLang 运行时（旧运行时上歌名/歌手会是空 ✗）
+//      ⚠ 因此本源要求 **2026-10-09 之后**的 运行时 运行时（旧运行时上歌名/歌手会是空 ✗）
 import strings
 import jsons
 import "WebNet" as net

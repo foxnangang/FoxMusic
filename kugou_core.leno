@@ -20,10 +20,10 @@
 //   ③ CDN 返回的直链字段叫 **`mp3Url`**（数组：主链 + 备用 CDN）——没有 `url` 字段 ✗
 //      ⇒ 取第一个非空（upstream 的 `['url'] or ['backup_url'] or ['mp3Url']` 就是这个意思 ✓）
 //   ④ PowerShell 侧测试时会误判：`mobilecdn.kugou.com` 的证书 .NET 不认（TLS 报错），
-//      而 libcurl（LenoWeb）关掉校验就能通 ⇒ **别拿 PS 的结果断定接口挂了** ✓
+//      而 libcurl（Web 模块）关掉校验就能通 ⇒ **别拿 PS 的结果断定接口挂了** ✓
 //      ★ 同款坑（2026-10-08 又撞上一次）：第三方兜底给的是 `fs.youthandroid2.kugou.com`，
 //        Windows 的 schannel 直接报 `SEC_E_WRONG_PRINCIPAL` ⇒ curl/PS 一律测不通，
-//        而 LenoWeb（libcurl + setSSLVerify(false)）照样 206 拿到真 flac ✓
+//        而 Web 模块（libcurl + setSSLVerify(false)）照样 206 拿到真 flac ✓
 //   ⑥ ★ 2026-10-09 加 **Res 母带档**（第四档）：移动端接口只有三档，`ResFileHash` 只在
 //      **Web 搜索接口**（song_search_v2）里 ⇒ 搜索后再发一次 Web 请求、按 **FileHash 对齐**，
 //      把"已判可下"的行的档位升到母带（每页只多 1 次请求 ✓；拿不到就保持三档 ✓）。
@@ -69,7 +69,7 @@ export func prepare(HttpClient client) {
 // ==================== 小工具 ====================
 
 // ★ 2026-11-09：改用 `strings.pad_start`（标准库原语）—— 这段实现原本在四个文件里
-//   逐字相同（kugou_core / netease_core / songrow / LenoTrae trae_core），其中一份
+//   逐字相同（kugou_core / netease_core / songrow），其中一份
 //   注释还写着"两处各一份，改动要一起改 ⚠"。现在统一到这里，改行为只改标准库 ✓
 //   顺带修一处边界：负数 `-5` 原来返回 `"0-5"`，现在原样返回 `"-5"` ✓
 func pad2(int v): string { return strings.pad_start(_str(v), 2, "0") }

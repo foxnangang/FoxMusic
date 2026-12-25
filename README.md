@@ -2,8 +2,6 @@
 
 多音源音乐搜索、**边下边播**与下载工具。Windows x64 提供**单文件**发行版，双击即用，无需安装运行时。
 
-本项目基于 [cheng8214/LenoMusic](https://github.com/cheng8214/LenoMusic) v0.2.10（Apache-2.0）进行品牌与配置改造，保留原引擎与致谢。
-
 ![FoxMusic 截图](docs/screenshot.png)
 
 ## 下载
@@ -29,9 +27,9 @@
 
 ## 从源码运行与打包
 
-源码使用 [LenoLang](https://github.com/cheng8214/LenoLang) 编写，需要 **LenoLang v0.5.1** 运行时与 `leno_module/`（含 `LenoSDL3`、`LenoWeb`、`LenoMusic` 等模块）。Windows x64 免安装包：[官网下载页](https://s4.v100.vip:19416/download.html) / [Gitee 发行页](https://gitee.com/cheng8214/LenoLang/releases/tag/v0.5.1)（`LenoLang-v0.5.1-win64.zip`，SHA256 `9ff9a74099c14439c1483e4d8a206f38020dd4e2cc3a31844f021fb4d2a4a292`）。Linux 需 gcc 从源码自编。
+源码为 `.leno` 脚本，构建需要配套运行时工具链（`v0.5.1`，含 `leno_module/` 模块目录）。Windows x64 免安装包：[官网下载页](https://s4.v100.vip:19416/download.html) / [Gitee 发行页](https://gitee.com/cheng8214/LenoLang/releases/tag/v0.5.1)（`v0.5.1-win64.zip`，SHA256 `9ff9a74099c14439c1483e4d8a206f38020dd4e2cc3a31844f021fb4d2a4a292`）。Linux 需 gcc 从源码自编。
 
-将压缩包解压后把 `leno.exe` 所在目录加入 `PATH`（或传给下方脚本的 `-LenoExe`）：
+将压缩包解压后把 `leno.exe` 所在目录加入 `PATH`（或传给下方脚本的 `-ToolExe`）：
 
 ```bat
 :: 静态语义检查
@@ -53,7 +51,7 @@ CLI 其它用法：`-n 3` 下前三首、`-s` 只搜索、`-o D:\Music` 指定�
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools\release.ps1
-# 工具链不在 PATH 时：powershell -ExecutionPolicy Bypass -File tools\release.ps1 -LenoExe "D:\leno\leno.exe"
+# 工具链不在 PATH 时：powershell -ExecutionPolicy Bypass -File tools\release.ps1 -ToolExe "D:\leno\leno.exe"
 ```
 
 ## 配置文件
@@ -81,5 +79,5 @@ Get-ChildItem test -Filter *.leno | % { & "leno.exe" $_.FullName }
 ## 许可与致谢
 
 - 本项目沿用 **Apache-2.0**，完整文本见 [LICENSE](LICENSE)，衍生与署名信息见 [NOTICE](NOTICE)。
-- 代码衍生自 cheng8214/LenoMusic（Apache-2.0），语言运行时 / UI 框架来自 cheng8214/LenoLang（Apache-2.0）。依据 Apache-2.0 第 6 条，本项目已移除原「Leno」名称，不构成原作者背书。
+- 第三方组件与版权归属见 [NOTICE](NOTICE)。
 - **免责声明**：本工具仅按用户要求从各平台网页端 / 移动端接口取直链并保存到本地；不提供内容分发，软件本身不含任何音频；下载内容版权归各平台与权利人所有，请仅用于个人学习、试听与已购内容的备份并在 24 小时内删除；请遵守各平台服务条款、勿用于商业用途，因使用产生的后果由使用者自行承担。

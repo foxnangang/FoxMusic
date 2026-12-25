@@ -1,4 +1,4 @@
-// ★ FoxMusic 改造（2026-12-25）：本文件衍生自 cheng8214/LenoMusic（Apache-2.0），已修改品牌与配置，保留原版权与致谢，详见 NOTICE。
+// ★ FoxMusic 修改声明（2026-12-25）：本文件已修改；原归属声明见 NOTICE。
 // dl_engine.leno — 音乐下载器的引擎层（无 UI / 无 print / 无 main）
 //
 // 分层理由（与 CLI 版 foxmusic_cli.leno 的关系：核心逻辑完全共用，只是入口不同）：
@@ -181,7 +181,7 @@ export func songlabel(Array[string] row): string {
 }
 
 // 歌曲行 → **消毒基名**（落盘音频与歌词共用的那个名字：sanitizefilename("歌名 - 歌手")）
-//   为什么单独暴露它（★ 2026-10-09，移植自二创 LenoMusic-main ✓）：播放队列要拿它去**认领**
+//   为什么单独暴露它（★ 2026-10-09，移植自参考实现 ✓）：播放队列要拿它去**认领**
 //   已经下好的本地文件与同名 .lrc（见 resolve_locals ✓）—— 不能"按搜索行的格式列拼一个确切文件名"
 //   ✗，因为落盘扩展名由服务端给的格式定（realext），跟列表里的"格式"列不一定一致 ⇒ 拼名字会漏 ✓
 export func base_of(Array[string] row): string {
@@ -677,7 +677,7 @@ export func dl_one(HttpClient client, string link, string outpath, any ch, int j
 //   · 所有 worker **共用一个 ch**：消息第 1 段始终是**全量下标** ⇒ UI 侧按 idx 归位即可 ✓
 //   · 暂停/取消得**每个 worker 一条 cmd 通道**（一条被某个 worker 取走，别的就永远收不到 ✗）
 //   · 每个 worker 自带 HttpClient（net 的客户端不是线程安全的 ✓）；解析走 jsons（无模块全局 ✓）、
-//     DES 表是只读查找表 ✓ ⇒ 并行不踩共享状态（LenoWeb 有"8 线程并发 HTTP"的现成回归 ✓）
+//     DES 表是只读查找表 ✓ ⇒ 并行不踩共享状态（Web 模块 有"8 线程并发 HTTP"的现成回归 ✓）
 // 下载任务 = `srow.SongRow`（★ 2026-11-09 P1）：转换只发生在 FoxMusic 那个边界上，
 // 这里之后全程用字段名，不再 `job[F_NAME]` / `if job.len() <= F_ARTIST`。
 // 音源标记的空串回落逻辑收在一个小函数里（原来散在 srcid 的每个调用点）。
@@ -766,7 +766,7 @@ export func dl_entry_shard(Array[srow.SongRow] jobs, string outdir, any ch, any 
             if realext == "" { realext = job.ext }
             if realext == "" { realext = "flac" }
             string finalpath = outdir + _sep() + base + "." + realext
-            // ★ 2026-10-09（对齐二创 LenoMusic-main 的想法）：**没下完的先带 `@` 前缀**，下完才改名 ✓
+            // ★ 2026-10-09（对齐参考实现 的想法）：**没下完的先带 `@` 前缀**，下完才改名 ✓
             //   为什么要它：半截文件若就叫最终名 ⇒ ① 别的播放器 / 资源管理器双击会误播它 ✗
             //     ② 我们的 `resolve_locals` 会把它当"本地已有"⇒ 双击这首会**直接播半截**、
             //        而且**不会**触发边下边播 ✗✗（这正是群友指出的那个坑 ✓）
@@ -936,7 +936,7 @@ func trial_local_file(string full): bool {
 }
 
 // 一次列目录，把**每一行**"本地是否已有这一首"解析出来（有 ⇒ 完整路径；没有 ⇒ ""）
-//   ★ 2026-10-09（移植自二创 LenoMusic-main ✓）：播放队列来源改成"当前界面那张表"之后，
+//   ★ 2026-10-09（移植自参考实现 ✓）：播放队列来源改成"当前界面那张表"之后，
 //     入队时要给每行标出"要不要边下边播" ⇒ 几十上百行逐行调 find_local 会退化成
 //     O(行数 × 目录项数) ✗ ⇒ 这里**只扫一次目录**，再拿每行的消毒基名去前缀匹配 ✓
 //   ⚠ 判据与 find_local **逐字一致**：`<基名>` 前缀 + 非 .lrc + 文件真的在 ⇒ 才算

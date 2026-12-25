@@ -11,7 +11,7 @@
 // ⚠ 测并行耗时的**唯一正确姿势**（踩过一次）：**每个任务一个独立服务端**。
 //   单个服务端一次只服务一条连接（accept 循环里处理完才 accept 下一个），就算客户端
 //   100% 并行，它也会把 N 个请求排成队 ⇒ 总耗时照样 ≈ N×延迟，测不出东西来 ✗
-//   （这条经验 LenoWeb 的 _testkit.leno 里也写着："/slow/ 路由 + N 个独立服务端"）
+//   （这条经验 Web 模块 的 _testkit.leno 里也写着："/slow/ 路由 + N 个独立服务端"）
 //
 // 四组断言：
 //   ① 并行度口径：`dl_workers`（任务少就少开 / 上限来自设置 / 上限非法回落默认）+ 设置钳位
@@ -32,7 +32,7 @@ import "WebNet" as net
 import "../dl_engine.leno" as eng
 import "../dl_settings.leno" as cfg
 
-// ==================== 断言（与 LenoWeb 的 _testkit 同形：够用就好 ✓）====================
+// ==================== 断言（与 Web 模块 的 _testkit 同形：够用就好 ✓）====================
 int PASSED = 0
 int FAILED = 0
 

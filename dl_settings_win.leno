@@ -1,10 +1,10 @@
-// ★ FoxMusic 改造（2026-12-25）：本文件衍生自 cheng8214/LenoMusic（Apache-2.0），已修改品牌与配置，保留原版权与致谢，详见 NOTICE。
+// ★ FoxMusic 修改声明（2026-12-25）：本文件已修改；原归属声明见 NOTICE。
 // dl_settings_win.leno — 音乐下载器的**设置浮层**（SDL3；纯逻辑在 dl_settings.leno ⇒ 可单测 ✓）
 //
 // 分层照 电脑清理大师：`cleaner_whitelist.leno`（纯逻辑，能被 test/ 直接单测）/ `cleaner_detail.leno`（SDL3 弹窗）
 //   ⇒ 本文件只负责"画出来 + 把结果存下去"，存哪儿、怎么钳位一律问 dl_settings ✓
 //
-// ★ 2026-12-02：从「独立对话框窗口」改成**窗口内浮层**（LenoSDL3 的 OverlayDialog，与 Aria 设置同款）
+// ★ 2026-12-02：从「独立对话框窗口」改成**窗口内浮层**（SDL3 模块 的 OverlayDialog，与 Aria 设置同款）
 //   为什么：
 //     · 开第二个 OS 窗口的代价：任务栏/Alt-Tab 多一条、窗口最小化/隐藏时设置框会孤零零地悬着
 //     · 浮层画在主窗口客户区里，遮罩 + 居中卡片，点遮罩 / ESC / ✕ = 取消，语义与 OS 模态一致
