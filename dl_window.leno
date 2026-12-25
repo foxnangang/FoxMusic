@@ -30,6 +30,7 @@ import strings
 //   ⇒ 直接 `import threads` 会让**模块别名被字段遮蔽**（新警告 [模块别名被遮蔽] ✓）
 //   ⇒ 模块改名 `as thr` ✓，字段名保持不变（对外造形不改 ✓）
 import threads as thr
+import "Sys" as Sys
 import times
 import "./dl_engine.leno" as eng
 import "./songrow.leno" as srow          // ★ 2026-11-09 P1：下载任务改用 srow.SongRow
@@ -67,61 +68,28 @@ export func pct_of(int g, int e, string st, bool lyriconly): int {
     return p
 }
 
-// 打开目录（资源管理器/文件管理器定位）。失败无处可报 ⇒ 返回 bool 让调用方提示
-// （主界面的右键菜单"打开下载目录"也用这一个实现 ⇒ 不两处漂移 ✓）
-// 在资源管理器里**定位**（选中）这个文件 ✓
-//   ⚠⚠ 不能拿 `openfolder` 那套 ✗：Windows 上 `cmd /c start "" "<文件>"` 会用**默认程序打开它** ✗
-//      （用户实测点名 ✓）⇒ 必须走 `explorer /select,"<文件>"` ✓
+// 打开目录 / 定位文件：一律**后台线程**发起，不阻塞 UI 主线程
+//   · Windows：Sys.openWith 走 ShellExecuteW（原生、异步、不弹 cmd 黑框）；
+//     Sys.revealInFolder 走 explorer /select（能选中）
+//   · 旧实现用 `cmd /c start` + 同步 `_exec`：cmd/explorer 冷启动 300ms~1s 全卡在 UI 线程上 ✗
 export func reveal(string path): bool {
     if path == "" { return false }
     if not files.exists(path) { return false }
-    string cmd = ""
-    if _os() == "windows" {
-        cmd = "explorer /select,\"" + path + "\""
-    } else if _os() == "macos" {
-        cmd = "open -R \"" + path + "\""
-    } else {
-        // Linux：没有统一的"选中"⇒ 退而打开它所在目录 ✓（自己截最后一段分隔符 ✓ 不依赖 dirname ✓）
-        string dir = path
-        int i = path.len() - 1
-        while i >= 0 {
-            string ch = path.slice(i, i)
-            if ch == "/" or ch == "\\" {
-                dir = path.slice(0, i - 1)
-                i = -1
-            } else {
-                i = i - 1
-            }
-        }
-        if dir == "" { dir = "/" }
-        cmd = "xdg-open \"" + dir + "\""
-    }
-    bool ok = true
-    try {
-        _exec(cmd)
-    } catch e {
-        ok = false
-    }
-    return ok
+    thr.start(func() { Sys.revealInFolder(path) })
+    return true
 }
 
 export func openfolder(string path): bool {
     if path == "" { return false }
-    string cmd = ""
-    if _os() == "windows" {
-        cmd = "cmd /c start \"\" \"" + path + "\""
-    } else if _os() == "macos" {
-        cmd = "open \"" + path + "\""
-    } else {
-        cmd = "xdg-open \"" + path + "\""
+    if not dirs.exists(path) {
+        try {
+            dirs.mkdir_p(path)
+        } catch e {
+            return false
+        }
     }
-    bool ok = true
-    try {
-        _exec(cmd)
-    } catch e {
-        ok = false
-    }
-    return ok
+    thr.start(func() { Sys.openWith(path) })
+    return true
 }
 
 // ==================== 下载窗口 ====================
