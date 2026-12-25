@@ -63,7 +63,7 @@ powershell -ExecutionPolicy Bypass -File tools\release.ps1
 - 校验通过后弹「立即重启更新 / 稍后」：确认后把随包资源 `updater/updater.ps1`、`updater/launch.vbs` 写到更新目录，
   以隐藏窗口启动 `wscript` → 主程序保存设置并退出 → 脚本等待进程退出、把旧 exe 改名为 `FoxMusic.exe.old`、
   复制新 exe 并就位启动 → 3 秒内新进程存活则清理备份与安装包；任一步失败自动回滚并用 `result.txt` 告知下次启动。
-- 新版首次启动会在状态栏提示「已自动更新到 vX.Y.Z」或上次失败原因。
+- 新版首次启动会在状态栏提示「已自动更新到 vX.Y.Z」或上次失败原因；更新目录下的 `updater.log` 记录替换 / 启动过程（排错用）。
 - 限制：仅对打包后的 `FoxMusic.exe` 生效；程序所在目录不可写（如 `Program Files`）或 GitHub 不可达时会失败并回退到原版本，
   可到 Releases 手动下载。更新包与主程序均未做代码签名。
 - 无头自检：`DUPDATE=1` 启动 ⇒ 发现新版自动下载并自动重启安装（用于验证全链路）。

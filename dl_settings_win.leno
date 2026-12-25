@@ -148,6 +148,24 @@ func build_body(Window parent, string defaultCache, OverlayDialog ov, func(DlSet
     float wrapW = _float(dw - 76)             // 折行宽度（滚动条 + 两侧 pad 扣掉 ✓）
     DlSettings cur = cfg.load()
 
+    // ---- 软件更新（2026-12-25：全自动更新 —— 检查 / 下载 / SHA-256 校验 / 重启替换）----
+    root.add(SDL3.createLabel({text: "软件更新", font_size: 13}), {grow: 0, shrink: 0, align: 0})
+    var rowUpd = SDL3.createHBox({h: 34, pad_x: 0, pad_y: 0, spacing: 10})
+    rowUpd.add(SDL3.createLabel({text: "当前版本 v" + about.APP_VERSION, font_size: 13}),
+               {grow: 1, shrink: 1, align: 1})
+    Button updBtn = SDL3.createButton({w: 132, h: 30, text: "检查更新", type: "dark", font_size: 12})
+    updBtn.set_tip("检查 GitHub 上的新版本；下载完成后自动校验 SHA-256，再重启替换并保留当前版本作回滚备份")
+    rowUpd.add(updBtn, {grow: 0, shrink: 0, basis: 132, align: 3})
+    root.add(rowUpd, {grow: 0, shrink: 0, align: 3})
+    fx.set_current_version(about.APP_VERSION)
+    Label updLbl = SDL3.createLabel({text: fx.status_text(), font_size: 11,
+                                     wrap: true, wrap_w: wrapW})
+    root.add(updLbl, {grow: 0, shrink: 0, align: 0})
+    gUpdLbl = updLbl
+    gUpdBtn = updBtn
+    gUpdTxt = fx.status_text()
+
+
     // ---- 并行下载线程数（**多首歌同时下**）----
     var row1 = SDL3.createHBox({h: 34, pad_x: 0, pad_y: 0, spacing: 10})
     row1.add(SDL3.createLabel({text: "并行下载线程数（多首歌同时下）", font_size: 13}), {grow: 1, shrink: 1, align: 1})
@@ -239,23 +257,6 @@ func build_body(Window parent, string defaultCache, OverlayDialog ov, func(DlSet
     Label note = SDL3.dialogLabel("线程数对**下一次**开始下载生效（正在下的那批不动）", 11)
     root.add(note, {grow: 0, shrink: 0, align: 0})
 
-    // ---- 软件更新（2026-12-25：全自动更新 —— 检查 / 下载 / SHA-256 校验 / 重启替换）----
-    root.add(SDL3.createLabel({text: "软件更新", font_size: 13}), {grow: 0, shrink: 0, align: 0})
-    var rowUpd = SDL3.createHBox({h: 34, pad_x: 0, pad_y: 0, spacing: 10})
-    rowUpd.add(SDL3.createLabel({text: "当前版本 v" + about.APP_VERSION, font_size: 13}),
-               {grow: 1, shrink: 1, align: 1})
-    Button updBtn = SDL3.createButton({w: 132, h: 30, text: "检查更新", type: "dark", font_size: 12})
-    updBtn.set_tip("检查 GitHub 上的新版本；下载完成后自动校验 SHA-256，再重启替换并保留当前版本作回滚备份")
-    rowUpd.add(updBtn, {grow: 0, shrink: 0, basis: 132, align: 3})
-    root.add(rowUpd, {grow: 0, shrink: 0, align: 3})
-    fx.set_current_version(about.APP_VERSION)
-    Label updLbl = SDL3.createLabel({text: fx.status_text(), font_size: 11,
-                                     wrap: true, wrap_w: wrapW})
-    root.add(updLbl, {grow: 0, shrink: 0, align: 0})
-    gUpdLbl = updLbl
-    gUpdBtn = updBtn
-    gUpdTxt = fx.status_text()
-
     // ---- 按钮行（固定在滚动区下方 ✓）----
     Button resetBtn = SDL3.createButton({w: 100, h: 32, text: "恢复默认", type: "dark", font_size: 13})
     Button cancelBtn = SDL3.createButton({w: 90, h: 32, text: "取消", type: "dark", font_size: 13})
@@ -307,8 +308,11 @@ func build_body(Window parent, string defaultCache, OverlayDialog ov, func(DlSet
         int st = fx.state()
         if st == fx.ST_READY {
             if onApplyUpdate != null { onApplyUpdate() }
-        } eif st == fx.ST_FOUND or st == fx.ST_DLFAIL {
+        } eif st == fx.ST_FOUND {
             fx.start_download()
+        } eif st == fx.ST_DLFAIL {
+            // 重新检查一次拿最新的体积 / SHA-256（下载失败可能是接口缓存或文件被替换）⇒ 再点「立即更新」
+            fx.start_check(about.APP_VERSION, true)
         } eif st == fx.ST_CHECKING or st == fx.ST_DOWNLOADING {
             // 正在忙：按钮本就是禁用态，这里不做任何事
         } else {

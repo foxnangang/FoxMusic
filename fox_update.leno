@@ -215,7 +215,10 @@ func check_worker(any ch, string cur): bool {
 }
 
 // 下载更新包：分片 Range 写盘 → 大小 / SHA-256 校验 → 回传 done / fail
+//   ⚠ 整包**只开一个写句柄**（"ab" 保持到结束）——早先每片 open("ab") 再关，实测偶发
+//     「无法打开文件」（文件长到 12MB 时被杀软/索引器扫到占用 ⇒ 重开失败）；一次打开写完最稳 ✓
 func download_worker(any ch, string url, string outpath, string expectSha, int expectSize): bool {
+    var fh = null
     try {
         HttpClient client = net.createClient()
         if not client.isOk() {
@@ -226,6 +229,12 @@ func download_worker(any ch, string url, string outpath, string expectSha, int e
         client.setUserAgent("FoxMusic-Updater")
         client.setTimeout(30000)
         client.setSSLVerify(false, false)
+        try {
+            if files.exists(outpath) { files.delete(outpath) }
+        } catch e {
+            print("[update] 清理旧包失败：" + e.msg + "\n")
+        }
+        fh = files.open(outpath, "ab")
         int got = 0
         int fails = 0
         while true {
@@ -234,7 +243,10 @@ func download_worker(any ch, string url, string outpath, string expectSha, int e
             Response resp = client.get(url)
             if resp.statusCode == 200 {
                 // 服务端忽略 Range ⇒ 整包覆盖写（进度一步到位，但结果正确 ✓）
-                files.write(outpath, resp.rawBody())
+                string whole = resp.rawBody()
+                fh.close()
+                fh = null
+                files.write(outpath, whole)
                 got = fsize(outpath)
                 sendmsg(ch, ["progress", _str(got), _str(if expectSize > 0 then expectSize else got)])
                 break
@@ -245,26 +257,25 @@ func download_worker(any ch, string url, string outpath, string expectSha, int e
             if resp.statusCode != 206 {
                 fails = fails + 1
                 if fails > 3 {
+                    fh.close()
+                    fh = null
                     sendmsg(ch, ["fail", "下载失败（HTTP " + _str(resp.statusCode) + "）"])
                     return false
                 }
                 continue
             }
             string raw = resp.rawBody()
-            if raw.byte_len() == 0 { break }
-            if got == 0 {
-                files.write(outpath, raw)
-            } else {
-                var f = files.open(outpath, "ab")
-                defer f.close()      // 每片都关；中途异常也不漏句柄 ✓
-                f.write(raw)
-            }
-            got = fsize(outpath)
+            int blen = raw.byte_len()
+            if blen == 0 { break }
+            fh.write(raw)
+            got = got + blen
             sendmsg(ch, ["progress", _str(got), _str(expectSize)])
             fails = 0
             if expectSize > 0 and got >= expectSize { break }
-            if raw.byte_len() < UPD_CHUNK { break }
+            if blen < UPD_CHUNK { break }
         }
+        fh.close()
+        fh = null
         int finalSize = fsize(outpath)
         if expectSize > 0 and finalSize != expectSize {
             sendmsg(ch, ["fail", "下载不完整（" + _str(finalSize) + " / " + _str(expectSize) + " 字节）"])
@@ -281,6 +292,9 @@ func download_worker(any ch, string url, string outpath, string expectSha, int e
         sendmsg(ch, ["done", outpath, _str(finalSize)])
         return true
     } catch e {
+        if fh != null {
+            try { fh.close() } catch e2 { print("[update] 关闭文件失败：" + e2.msg + "\n") }
+        }
         sendmsg(ch, ["fail", "下载出错：" + e.msg])
     }
     return true
