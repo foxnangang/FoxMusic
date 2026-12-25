@@ -20,7 +20,8 @@
 - **下载管理**：下载窗口分「任务 / 历史 / 已下载」三页，右键可定位文件、复制文件名、删除、整理歌词
 - **歌词**：双语 / 只要原文 / 只要译文；`.lrc` 不带逐字标签（跟唱用的逐字时间另存 `.lrcx`）
 - **文件名**：歌名 - 歌手 / 歌手 - 歌名 可切换，已下载文件支持批量改名
-- **界面**：字号三档（小 / 标准 / 大）；设置、关于、确认框都是窗口内浮层；启动后静默检查新版本并在状态栏提示
+- **界面**：字号三档（小 / 标准 / 大）；设置、关于、确认框都是窗口内浮层
+- **自动更新**：启动静默检查 + 设置里「检查更新」；发现新版弹窗确认 → 后台分片下载并显示进度 → SHA-256 校验 → 「立即重启更新」由外部脚本等待退出、替换 exe 并重启（失败自动回滚，原版本保留）
 - **命令行**：`foxmusic_cli.leno` 目前仅支持酷我（音频 + 歌词）
 
 > 首次启动默认勾选「酷我 + 网易云」、每源 10 条；上游 v0.2.10 的「榜单」页已退役，咪咕音源未移植；旧版「重试隐藏」已收进结果右键菜单。
@@ -54,6 +55,19 @@ powershell -ExecutionPolicy Bypass -File tools\release.ps1
 # 工具链不在 PATH 时：powershell -ExecutionPolicy Bypass -File tools\release.ps1 -ToolExe "D:\leno\leno.exe"
 ```
 
+## 自动更新
+
+- 启动后静默查询 GitHub 最新 Release；也可在「设置 → 软件更新」手动「检查更新」。
+- 发现新版本时主界面弹「立即更新 / 稍后」：确认后后台分片下载 `FoxMusic.exe` 到 `%LOCALAPPDATA%\FoxMusic\update\`，
+  状态栏与进度条显示百分比；下载完成后按 GitHub API 提供的 `sha256` 摘要校验，不符直接丢弃。
+- 校验通过后弹「立即重启更新 / 稍后」：确认后把随包资源 `updater/updater.ps1`、`updater/launch.vbs` 写到更新目录，
+  以隐藏窗口启动 `wscript` → 主程序保存设置并退出 → 脚本等待进程退出、把旧 exe 改名为 `FoxMusic.exe.old`、
+  复制新 exe 并就位启动 → 3 秒内新进程存活则清理备份与安装包；任一步失败自动回滚并用 `result.txt` 告知下次启动。
+- 新版首次启动会在状态栏提示「已自动更新到 vX.Y.Z」或上次失败原因。
+- 限制：仅对打包后的 `FoxMusic.exe` 生效；程序所在目录不可写（如 `Program Files`）或 GitHub 不可达时会失败并回退到原版本，
+  可到 Releases 手动下载。更新包与主程序均未做代码签名。
+- 无头自检：`DUPDATE=1` 启动 ⇒ 发现新版自动下载并自动重启安装（用于验证全链路）。
+
 ## 配置文件
 
 | 平台 | 路径 |
@@ -69,12 +83,12 @@ powershell -ExecutionPolicy Bypass -File tools\release.ps1
 Get-ChildItem test -Filter *.leno | % { & "leno.exe" $_.FullName }
 ```
 
-共 21 个离线脚本；`test_history.leno` 与 `test_settings.leno` 会写入用户配置目录，测试后自动还原。
+共 22 个离线脚本（含 `test_update.leno` 版本比较 / 摘要 / 文件哈希回归）；`test_history.leno` 与 `test_settings.leno` 会写入用户配置目录，测试后自动还原。
 
 ## 已知限制
 
 - 无损音质主要依赖公开第三方聚合接口（`music.qinglvai.top`、`api.vkeys.cn`、`api.baka.plus`、`musicapi.haitangw.net`、`yinyueku.cn`），存在每日配额、限流或停服风险；未登录/非会员通过官方接口通常只能拿到 320k mp3。
-- 无账号、云歌单同步、自动更新与移动端；当前仅提供 Windows x64 预编译单文件。
+- 无账号、云歌单同步与移动端；当前仅提供 Windows x64 预编译单文件；更新仅支持 Windows 下打包后的 `FoxMusic.exe`。
 
 ## 许可与致谢
 

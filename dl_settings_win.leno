@@ -20,6 +20,8 @@ import "./dl_window.leno" as dlw
 import "./dl_settings.leno" as cfg
 import "./dl_history.leno" as hist      // ★ 2026-12-02：批量改名走历史记录（见 rename_files）
 import "./dl_engine.leno" as eng       // 文件名顺序 / 历史 label → 基名
+import "./dl_about_win.leno" as about  // 只取 APP_VERSION（更新行显示当前版本）
+import "./fox_update.leno" as fx       // 自动更新：检查 / 下载 / 重启（状态机在那边 ✓）
 use SDL3.(Window, OverlayDialog, Label, Button, SpinBox, CheckBox, Edit, HBox, VBox, ComboBox, ScrollView)
 use cfg.DlSettings
 
@@ -62,31 +64,81 @@ func clear_cache(string d): int {
 // 单例浮层（见文件头：只创建一次，body 每次重建）
 OverlayDialog? gDlg = null
 bool gOpen = false
+// 软件更新那一行的控件引用（浮层开着时由 tick_update_ui 刷新文案/按钮；关掉就置空 ✓）
+Label? gUpdLbl = null
+Button? gUpdBtn = null
+string gUpdTxt = ""
+string gUpdBtnTxt = ""
+bool gUpdBtnEn = true
 
 func ensure_overlay(Window parent): OverlayDialog {
     if gDlg is OverlayDialog => d { return d }
     OverlayDialog d = SDL3.createOverlayDialog({w: 600, h: 470, title: "设置", title_size: 14, scrim: 60})
     // ✕ / ESC / 点遮罩 ⇒ 统一走这里（取消；下次还能再开 ✓）
-    d.on_close(func() { gOpen = false })
+    d.on_close(func() {
+        gOpen = false
+        gUpdLbl = null
+        gUpdBtn = null
+        gUpdTxt = ""
+        gUpdBtnTxt = ""
+    })
     parent.addOverlayDialog(d)
     gDlg = d
     return d
 }
 
+// 设置浮层是否开着（主界面据此决定要不要弹「发现新版本」提示框：开着就只更新浮层里的状态行 ✓）
+export func settings_open(): bool { return gOpen }
+
+// 每次打开设置时按更新状态机刷新那一行（主界面 onTick 每拍调一次；没开就立刻返回 ✓）
+export func tick_update_ui() { refresh_upd_ui() }
+
+func refresh_upd_ui() {
+    if not gOpen { return }
+    if gUpdLbl is Label => l {
+        string t = fx.status_text()
+        if t != gUpdTxt {
+            gUpdTxt = t
+            l.set_text(t)
+            SDL3.markFrameRedraw()
+        }
+    }
+    if gUpdBtn is Button => b {
+        int st = fx.state()
+        string bt = "检查更新"
+        bool en = true
+        if st == fx.ST_READY { bt = "立即重启更新" }
+        eif st == fx.ST_CHECKING { bt = "检查中…"; en = false }
+        eif st == fx.ST_FOUND { bt = "立即更新" }
+        eif st == fx.ST_DLFAIL { bt = "重试下载" }
+        eif st == fx.ST_DOWNLOADING { bt = "下载中…"; en = false }
+        eif st == fx.ST_ERROR { bt = "重试检查" }
+        if bt != gUpdBtnTxt or en != gUpdBtnEn {
+            gUpdBtnTxt = bt
+            gUpdBtnEn = en
+            b.set_text(bt)
+            b.set_enabled(en)
+            SDL3.markFrameRedraw()
+        }
+    }
+}
+
 // 打开设置浮层。onSaved 在"保存成功且已写盘"后回调（调用方据此重读配置、刷新界面 ✓）
-export func show_settings_overlay(Window parent, string defaultCache, func(DlSettings):void onSaved) {
+export func show_settings_overlay(Window parent, string defaultCache, func(DlSettings):void onSaved,
+                                   func():void onApplyUpdate) {
     if gOpen { return }                    // 连点齿轮不该叠出两个
     gOpen = true
     OverlayDialog ov = ensure_overlay(parent)
-    ov.set_body(build_body(parent, defaultCache, ov, onSaved))
+    ov.set_body(build_body(parent, defaultCache, ov, onSaved, onApplyUpdate))
     ov.show()
+    tick_update_ui()
     SDL3.markFrameRedraw()
 }
 
 // 画设置内容（每次打开重建 ⇒ 数值永远是最新的 ✓）
 // ★ 2026-12-07：正文放 ScrollView、按钮固定底部 —— 跟随系统字体缩放后（125% / 150%）
 //   本来会把说明行和按钮挤在一起 ✗；现在内容多了就滚，按钮永远点得到 ✓
-func build_body(Window parent, string defaultCache, OverlayDialog ov, func(DlSettings):void onSaved): VBox {
+func build_body(Window parent, string defaultCache, OverlayDialog ov, func(DlSettings):void onSaved, func():void onApplyUpdate): VBox {
     int dw = 600
     int dh = 430                              // 正文区高（卡片 470 = 标题行 40 + 正文 430）
     var body = SDL3.createVBox({x: 0, y: 0, w: dw - 4, h: dh, pad_x: 16, pad_y: 8, spacing: 8})
@@ -187,6 +239,23 @@ func build_body(Window parent, string defaultCache, OverlayDialog ov, func(DlSet
     Label note = SDL3.dialogLabel("线程数对**下一次**开始下载生效（正在下的那批不动）", 11)
     root.add(note, {grow: 0, shrink: 0, align: 0})
 
+    // ---- 软件更新（2026-12-25：全自动更新 —— 检查 / 下载 / SHA-256 校验 / 重启替换）----
+    root.add(SDL3.createLabel({text: "软件更新", font_size: 13}), {grow: 0, shrink: 0, align: 0})
+    var rowUpd = SDL3.createHBox({h: 34, pad_x: 0, pad_y: 0, spacing: 10})
+    rowUpd.add(SDL3.createLabel({text: "当前版本 v" + about.APP_VERSION, font_size: 13}),
+               {grow: 1, shrink: 1, align: 1})
+    Button updBtn = SDL3.createButton({w: 132, h: 30, text: "检查更新", type: "dark", font_size: 12})
+    updBtn.set_tip("检查 GitHub 上的新版本；下载完成后自动校验 SHA-256，再重启替换并保留当前版本作回滚备份")
+    rowUpd.add(updBtn, {grow: 0, shrink: 0, basis: 132, align: 3})
+    root.add(rowUpd, {grow: 0, shrink: 0, align: 3})
+    fx.set_current_version(about.APP_VERSION)
+    Label updLbl = SDL3.createLabel({text: fx.status_text(), font_size: 11,
+                                     wrap: true, wrap_w: wrapW})
+    root.add(updLbl, {grow: 0, shrink: 0, align: 0})
+    gUpdLbl = updLbl
+    gUpdBtn = updBtn
+    gUpdTxt = fx.status_text()
+
     // ---- 按钮行（固定在滚动区下方 ✓）----
     Button resetBtn = SDL3.createButton({w: 100, h: 32, text: "恢复默认", type: "dark", font_size: 13})
     Button cancelBtn = SDL3.createButton({w: 90, h: 32, text: "取消", type: "dark", font_size: 13})
@@ -232,6 +301,21 @@ func build_body(Window parent, string defaultCache, OverlayDialog ov, func(DlSet
             note.set_text("已清空 " + _str(n) + " 个缓存文件")
             SDL3.markFrameRedraw()
         })
+    })
+    // 更新按钮：按状态分派（放在这里：此时 refresh/辅助都在作用域内 ✓）
+    updBtn.on_click(func() {
+        int st = fx.state()
+        if st == fx.ST_READY {
+            if onApplyUpdate != null { onApplyUpdate() }
+        } eif st == fx.ST_FOUND or st == fx.ST_DLFAIL {
+            fx.start_download()
+        } eif st == fx.ST_CHECKING or st == fx.ST_DOWNLOADING {
+            // 正在忙：按钮本就是禁用态，这里不做任何事
+        } else {
+            fx.start_check(about.APP_VERSION, true)
+        }
+        refresh_upd_ui()
+        SDL3.markFrameRedraw()
     })
     resetBtn.on_click(func() {
         DlSettings d = new DlSettings()
@@ -284,6 +368,8 @@ func build_body(Window parent, string defaultCache, OverlayDialog ov, func(DlSet
             eng.set_name_order(s.nameorder)      // 新下载立即按新顺序落盘 ✓
             eng.set_lyric_mode(s.lyricmode)      // 歌词模式同理（下一首生效）✓
             gOpen = false                        // 保存这条路不经过 on_close，防重入标记要手动放行 ✓
+            gUpdLbl = null
+            gUpdBtn = null
             onSaved(s)
             ov.hide()
         } else {

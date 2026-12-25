@@ -9,7 +9,7 @@
 
 [package]
 name = "FoxMusic"
-version = "1.0.0"
+version = "1.1.0"
 
 [requires]
 # source_row(display) 自 0.1.1 起提供

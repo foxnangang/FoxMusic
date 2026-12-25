@@ -35,7 +35,7 @@ jsons.encode(obj)                    // 生成 JSON —— **不要手拼字符�
 
 ```powershell
 leno.exe --check FoxMusic.leno   # 单文件
-Get-ChildItem test -Filter *.leno | % { leno.exe $_.FullName }   # 21 个离线测试
+Get-ChildItem test -Filter *.leno | % { leno.exe $_.FullName }   # 22 个离线测试
 ```
 
 UI 部分需要窗口；纯逻辑（`player.leno` / `parsing.leno` / `crypto_math.leno`）刻意不 import SDL3，

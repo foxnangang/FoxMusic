@@ -8,7 +8,7 @@ import dirs
 use SDL3.(Window, OverlayDialog, VBox, ScrollView)
 
 // 版本号：与 CLI 的 `foxmusic_cli.leno` 里那个 `VERSION` **同一口径**（发版时两处一起改 ✓）
-export const APP_VERSION = "1.0.0"
+export const APP_VERSION = "1.1.0"
 
 // ==================== 文案（写成常量 ⇒ 改字不用翻代码 ✓）====================
 const Array[string] CREDITS = [

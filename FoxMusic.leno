@@ -67,8 +67,7 @@ import "./dl_history.leno" as hist           // 下载历史（`DDL` 自检要�
 import "./search_page.leno" as spg           // 搜索页（★ 2026-10-11 从本文件拧出 ✓ 同理，别名避开字段名 `page`）
 import "./dl_flow.leno" as dlf               // 下载编排 + 边下边播（★ 2026-10-11 从本文件拧出 ✓）
 import "./fox_theme.leno" as fth             // FoxMusic 浅色主题（Apple 风格：系统灰 + 白卡片 + Apple 蓝）
-import "WebNet" as net                       // 启动后静默检查 GitHub 最新发行版
-import jsons
+import "./fox_update.leno" as fx             // 自动更新：检查 / 下载 / 校验 / 重启替换（2026-12-25）
 
 use SDL3.(Event, Renderer, Window, TitleBar, Label, Button, CheckBox, Table, ProgressBar, HBox, VBox, Edit, SpinBox, Separator, Scancode, ComboBox, ImageView)
 use dlw.DlWindow
@@ -76,7 +75,6 @@ use pb.PlayerBar
 use dlset.DlSettings
 use spg.SearchPage
 use dlf.DlFlow
-use net.(Response, HttpClient)
 
 // 歌曲行的列下标（F_ID / F_NAME / …）已收敛到 dl_engine.leno 的 `export const` ⇒ 用 `eng.F_xxx` ✓
 // （原先本文件自己复制了一份；下载窗口再拆一个文件就会变成三份 ⇒ 单一事实来源 ✓）
@@ -92,30 +90,6 @@ use net.(Response, HttpClient)
 //   ⚠ 阶段 B 的 worker 不传通道：它只补行、不发消息（进度由 UI 侧"进入阶段 B"时显示 ✓）
 func search_src_worker(string src, string keyword, int limit, any ch): Array[Array[string]] {
     return eng.search_source(src, keyword, limit, ch)
-}
-
-// 启动后台检查更新：GET GitHub latest release → tag_name 经通道回传（失败静默忽略）
-func update_check_worker(any ch): bool {
-    try {
-        HttpClient client = net.createClient()
-        if not client.isOk() { return false }
-        defer client.close()
-        client.setTimeout(6000)
-        client.setSSLVerify(false, false)
-        client.setUserAgent("FoxMusic-UpdateCheck")
-        Response resp = client.get("https://api.github.com/repos/foxnangang/FoxMusic/releases/latest")
-        if not resp.ok() { return false }
-        var j = jsons.decode(resp.body) as Dict[string, any]
-        if j == null { return false }
-        string tag = jsons.get_str(j, "tag_name", "")
-        if tag != "" and ch is Channel {
-            var c = ch
-            c.try_send(tag)
-        }
-    } catch e {
-        return false
-    }
-    return true
 }
 
 func probe_worker(Array[Array[string]] rows): Array[Array[string]] {
@@ -265,7 +239,8 @@ struct MusicDlApp {
         selfcheck_play_tick()      // DPLAY（播放/边下边播）/ 关于 / 悬停 / 歌词浮层
         selfcheck_click_tick()     // DPCLICK / DSEEK / DCTX / DDBL / 退出路径
         selfcheck_search_tick()    // DSEARCH（自动搜索）
-        poll_update_tick()         // 启动后静默检查 GitHub 最新发行版
+        poll_update_tick()         // 自动更新：检查 / 下载进度 / 应用（状态机在 fox_update.leno）
+        dlswin.tick_update_ui()    // 设置浮层开着时刷新「软件更新」那一行
         // ★ 歌词面板里点了"立即下载歌词" ⇒ 由**本文件**去下（要起线程 + 开下载窗口，只有这里能做 ✓）
         //   ⚠ 拿得到歌曲 ID 的前提：当前这首**在当前播放队列里**（队列项带整行 ✓）
         //     列表里的歌（磁盘文件名）没有 ID ✗ ⇒ 老实说清"去搜索结果里右键"✓ 不瞎猜 ✗
@@ -834,7 +809,7 @@ struct MusicDlApp {
             stateLbl.set_text("设置已保存：并行 " + _str(cfg.workers) + " 线程" + extra
                               + "；试听缓存：" + cache_dir_now())
             SDL3.markFrameRedraw()
-        })
+        }, func() { apply_update_now() })
     }
 
     // 打开「ⓘ 关于」（标题栏最右那个）：版本 / 致谢 / 免责声明 ✓
@@ -1677,24 +1652,140 @@ struct MusicDlApp {
         }
     }
 
-    // 检查更新（启动后跑一次；有新版就在状态栏提示）
-    func poll_update_tick() {
-        if not gUpdateStarted {
-            gUpdateStarted = true
-            gUpdateCh = threads.channel(8)
-            threads.start(update_check_worker, gUpdateCh)
+    // ==================== 自动更新（2026-12-25）====================
+    // 状态机在 fox_update.leno；这里只做三件事：每拍 tick + 把状态变化反映到界面（提示框 / 状态栏）+ 应用更新
+    //   · 启动后自动静默检查一次（失败不打扰）
+    //   · 发现新版：主界面弹「立即更新 / 稍后」；设置浮层开着时只在浮层里显示状态（不叠弹窗 ✓）
+    //   · 下载中：状态栏 + 底部进度条显示百分比（搜索忙时不抢进度条）
+    //   · 下载并校验通过：弹「立即重启更新 / 稍后」；确认后写脚本 → 启动 wscript（隐藏窗口）→ 本进程退出
+    //   · 无头自检：`DUPDATE=1` ⇒ 发现新版自动下载、就绪后自动重启安装（全链路验证用 ✓）
+    func start_update_download() {
+        if fx.start_download() {
+            gUpdLastPct = -1
+            stateLbl.set_text("开始下载更新 " + fx.latest_tag() + "…")
+            SDL3.markFrameRedraw()
+        }
+    }
+
+    func prompt_ready_update() {
+        if gUpdAuto > 0 {
+            apply_update_now()
             return
         }
-        if gUpdateCh is Channel {
-            var got = gUpdateCh.try_receive()
-            if got != null {
-                string tag = _str(got)
-                string cur = "v" + dlabout.APP_VERSION
-                if tag != cur {
-                    stateLbl.set_text("发现新版本 " + tag + "（当前 " + cur + "），请到 GitHub Releases 下载：github.com/foxnangang/FoxMusic/releases")
+        SDL3.msgBoxIn(win, "更新已就绪", [
+            "新版本 " + fx.latest_tag() + " 已下载并通过 SHA-256 校验。",
+            "现在重启 FoxMusic 完成更新吗？（正在进行的搜索 / 下载会中断）"
+        ], "立即重启更新", "稍后", false, func() { apply_update_now() })
+    }
+
+    // 应用更新：启动外部 updater 后退出本进程（设置先落盘、音频先停 ✓）
+    func apply_update_now(): bool {
+        if downloadingNow() {
+            stateLbl.set_text("还有下载任务在跑，完成后再点「设置 → 立即重启更新」")
+            SDL3.markFrameRedraw()
+            return false
+        }
+        if not fx.launch_updater() {
+            stateLbl.set_text("无法启动自动更新：" + fx.last_error())
+            SDL3.markFrameRedraw()
+            return false
+        }
+        print("[update] 已启动更新程序，准备退出（目标 " + fx.latest_tag() + "）\n")
+        flush_settings()
+        shutdownAudio()
+        SDL3.requestExit()
+        return true
+    }
+
+    func poll_update_tick() {
+        if not gUpdInited {
+            gUpdInited = true
+            fx.set_current_version(dlabout.APP_VERSION)
+            string res = fx.consume_result()
+            if res != "" {
+                stateLbl.set_text(res)
+                SDL3.markFrameRedraw()
+            }
+            fx.start_check(dlabout.APP_VERSION, false)
+            gUpdSeenSeq = fx.seq()
+            return
+        }
+        fx.tick()
+        int sq = fx.seq()
+        if sq != gUpdSeenSeq {
+            gUpdSeenSeq = sq
+            int st = fx.state()
+            if st == fx.ST_FOUND {
+                print("[update] 发现新版本 " + fx.latest_tag() + "（当前 v" + dlabout.APP_VERSION + "）\n")
+                stateLbl.set_text(fx.status_text())
+                if gUpdAuto > 0 {
+                    start_update_download()
+                } eif not dlswin.settings_open() {
+                    SDL3.msgBoxIn(win, "发现新版本 " + fx.latest_tag(), [
+                        "发现新版本 " + fx.latest_tag() + "（当前 v" + dlabout.APP_VERSION + "）",
+                        "大小约 " + strings.fmt_size(fx.asset_size()) + "；现在下载并自动安装吗？",
+                        "下载完成后会校验 SHA-256，再重启生效；下载期间可以继续使用。"
+                    ], "立即更新", "稍后", false, func() { start_update_download() })
+                }
+                SDL3.markFrameRedraw()
+            } eif st == fx.ST_UP_TO_DATE {
+                if fx.was_manual() {
+                    stateLbl.set_text(fx.status_text())
                     SDL3.markFrameRedraw()
                 }
-                gUpdateCh = null
+            } eif st == fx.ST_ERROR {
+                print("[update] 检查失败：" + fx.last_error() + "\n")
+                if fx.was_manual() {
+                    stateLbl.set_text(fx.status_text())
+                    SDL3.markFrameRedraw()
+                }
+            } eif st == fx.ST_DLFAIL {
+                print("[update] 下载失败：" + fx.last_error() + "\n")
+                stateLbl.set_text(fx.status_text())
+                SDL3.markFrameRedraw()
+                if gUpdAuto == 0 {
+                    SDL3.msgBoxIn(win, "更新下载失败", [
+                        "更新没有完成，当前版本不受影响。",
+                        fx.last_error()
+                    ], "知道了", "", false, func() { })
+                }
+            } eif st == fx.ST_READY {
+                print("[update] 更新已就绪 " + fx.latest_tag() + "\n")
+                if gUpdAuto > 0 {
+                    apply_update_now()
+                } eif downloadingNow() or search_busy() {
+                    gUpdReadyWait = true
+                    stateLbl.set_text("更新 " + fx.latest_tag() + " 已下载并校验通过；当前任务结束后再重启更新")
+                } eif dlswin.settings_open() {
+                    stateLbl.set_text("更新 " + fx.latest_tag() + " 已下载并校验通过，点设置里的「立即重启更新」完成升级")
+                } else {
+                    prompt_ready_update()
+                }
+                SDL3.markFrameRedraw()
+            }
+        }
+        // 下载进度：状态栏 + 底部进度条（搜索忙时让位给搜索进度）
+        if fx.state() == fx.ST_DOWNLOADING {
+            int pct = fx.progress_pct()
+            if pct != gUpdLastPct {
+                gUpdLastPct = pct
+                stateLbl.set_text(fx.status_text())
+                if not search_busy() { busyBar.set_value(_float(pct)) }
+                SDL3.markFrameRedraw()
+            }
+        } else if gUpdLastPct >= 0 {
+            gUpdLastPct = -1
+            if not search_busy() { busyBar.set_value(0.0) }
+        }
+        if gUpdReadyWait and fx.state() == fx.ST_READY and not downloadingNow() and not search_busy() {
+            gUpdReadyWait = false
+            if gUpdAuto > 0 {
+                apply_update_now()
+            } eif not dlswin.settings_open() {
+                prompt_ready_update()
+            } else {
+                stateLbl.set_text("更新 " + fx.latest_tag() + " 已下载并校验通过，点设置里的「立即重启更新」完成升级")
+                SDL3.markFrameRedraw()
             }
         }
     }
@@ -1714,8 +1805,17 @@ struct MusicDlApp {
 // 退出路径自检用：`DEXIT=<tick 数>` ⇒ 到点走**正常退出路径**（requestExit，不是 _exit 强杀 ✓）
 //   为什么要它：DSHOT/DAUTO 走的都是 `_exit(0)` 强杀 ✗ ⇒ **永远测不出"退出卡住"** ✗（本仓踩过 ✓）
 int gExitTicks = 0
-Channel? gUpdateCh = null       // 检查更新的回传通道
-bool gUpdateStarted = false     // 是否已发起（只查一次）
+// 自动更新（2026-12-25）：
+//   gUpdAuto      = DUPDATE>0 ⇒ 无头自检：发现新版自动下载、就绪自动重启安装（正式运行 = 0，全部走提示框）
+//   gUpdInited    = 是否已做「启动首次检查」（只做一次）
+//   gUpdSeenSeq   = 上次处理过的状态序号（fox_update.seq()）⇒ 只在状态变化那拍做界面动作
+//   gUpdLastPct   = 上次写进状态栏/进度条的下载百分比（变了才重绘）
+//   gUpdReadyWait = 已下载就绪但当前有搜索/下载在跑 ⇒ 等空闲后再提示重启
+int gUpdAuto = 0
+bool gUpdInited = false
+int gUpdSeenSeq = -1
+int gUpdLastPct = -1
+bool gUpdReadyWait = false
 
 // 歌单点击自检：`DPCLICK=1` ⇒ 用**注入真实点击**走一遍「列表」按钮 → 歌单第 3 行 ✓
 //   为什么要它：人手点没法进无人值守的断言 ✗；而**直接调控件回调**又测不出"点没点到" ✗
@@ -1896,6 +1996,11 @@ main() {
             gDlOpenFiles = true
             gDlOpenStay = true
         }
+    }
+    var du = _env("DUPDATE")
+    if du != null {
+        int dun = _int(_str(du))
+        if dun > 0 { gUpdAuto = dun }     // 自动更新无头自检（见 gUpdAuto 注释 ✓）
     }
     MusicDlApp app = new MusicDlApp()
     app.run()

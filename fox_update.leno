@@ -1,0 +1,501 @@
+// ★ FoxMusic 修改声明（2026-12-25）：本文件为 FoxMusic 新增模块；原归属声明见 NOTICE。
+// fox_update.leno — 自动更新（检查 → 下载 → SHA-256 校验 → 调用 updater 替换重启）
+//
+// 结构：纯逻辑（版本比较 / digest 规范化 / 文件哈希）可离线单测；网络与状态机在下面。
+// 流程：
+//   ① 启动静默检查 / 设置里手动检查：GET GitHub releases/latest，比较 tag 与当前版本
+//   ② 有新版本 → ST_FOUND（设置浮层按钮可点「立即更新」，主界面弹「立即更新 / 稍后」）
+//   ③ 下载：分片 Range（每片 1MB，带进度）到 %LOCALAPPDATA%\FoxMusic\update\FoxMusic-<tag>.exe
+//   ④ 校验：文件大小 + SHA-256（GitHub API 的 assets[].digest）不符直接删除并报错
+//   ⑤ 应用：把随包资源 updater/updater.ps1 + launch.vbs 写到更新目录，后台启动 wscript
+//      （隐藏窗口）→ 调用方保存设置并退出 → 脚本等进程退出 → 替换 exe → 启动新版 → 失败回滚
+//   ⑥ 新版启动时 `consume_result()` 读取更新结果并在状态栏提示
+//
+// 线程：检查 / 下载各起一条后台线程，结果经 Channel 回传，由主线程 `tick()` 排空（同搜索页写法）。
+import threads
+import strings
+import files
+import dirs
+import jsons
+import "WebNet" as net
+import "Crypto" as crypto
+
+use net.(Response, HttpClient)
+
+// ==================== 状态码 ====================
+export const ST_IDLE = 0
+export const ST_CHECKING = 1
+export const ST_UP_TO_DATE = 2
+export const ST_FOUND = 3
+export const ST_DOWNLOADING = 4
+export const ST_READY = 5
+export const ST_ERROR = 6
+export const ST_DLFAIL = 7
+
+const UPD_CHUNK = 1048576            // 1MB 一片（与下载引擎同粒度）
+const UPD_API = "https://api.github.com/repos/foxnangang/FoxMusic/releases/latest"
+const UPD_ASSET = "FoxMusic.exe"
+
+// ==================== 模块状态（主线程读写；后台线程只发消息 ✓）====================
+int gState = ST_IDLE
+int gSeq = 0                          // 每次状态变化 +1（UI 侧靠它感知"变了"）
+string gCur = ""
+string gTag = ""
+string gUrl = ""
+string gSha = ""
+int gSize = 0
+int gGot = 0
+string gErr = ""
+bool gManual = false
+bool gApplied = false
+string gNewPath = ""
+Channel? gCh = null
+
+// ==================== 纯逻辑（可离线单测）====================
+
+// "v1.2.3-beta" → [1, 2, 3]（去掉前缀 v / 每段只取前导数字；空串 ⇒ 空数组）
+export func parse_ver(string tag): Array[int] {
+    string s = strings.trim(tag)
+    if s.len() > 0 and (s.slice(0, 0) == "v" or s.slice(0, 0) == "V") {
+        s = s.slice(1, s.len())        // ⚠ slice(a,b) 两端都含（含 b）⇒ b=len 时自动钳到最后一位 ✓
+    }
+    Array[int] out = []
+    if s == "" { return out }
+    Array[string] parts = strings.split(s, ".")
+    for parts to p {
+        string tok = strings.trim(p)
+        Array[int] cps = strings.to_codepoints(tok)
+        int n = 0
+        int digits = 0
+        bool stop = false
+        while digits < cps.len() and not stop {
+            int cp = cps[digits]
+            if cp >= 48 and cp <= 57 {
+                n = n * 10 + (cp - 48)
+                digits = digits + 1
+            } else {
+                stop = true
+            }
+        }
+        out.add(n)
+    }
+    return out
+}
+
+// latest 是否比 current 新（逐段比较，缺段按 0；如 1.1 == 1.1.0 ✓）
+export func newer(string latest, string current): bool {
+    Array[int] a = parse_ver(latest)
+    Array[int] b = parse_ver(current)
+    int n = a.len()
+    if b.len() > n { n = b.len() }
+    int i = 0
+    while i < n {
+        int x = if i < a.len() then a[i] else 0
+        int y = if i < b.len() then b[i] else 0
+        if x > y { return true }
+        if x < y { return false }
+        i = i + 1
+    }
+    return false
+}
+
+// GitHub digest 形如 "sha256:<hex>" → 小写 hex；其它格式 ⇒ 空串（按"未提供摘要"处理）
+export func clean_digest(string d): string {
+    string s = strings.to_lower(strings.trim(d))
+    if s.len() >= 7 and s.slice(0, 6) == "sha256:" {
+        return strings.trim(s.slice(7, s.len()))
+    }
+    return ""
+}
+
+// 本地文件字节数（不存在 / 读失败 ⇒ 0）
+func fsize(string path): int {
+    try {
+        if not files.exists(path) { return 0 }
+        return _int(files.size(path))
+    } catch e {
+        return 0
+    }
+}
+
+// 文件 SHA-256（小写 hex；不存在 / 读失败 ⇒ 空串）
+export func sha256_file(string path): string {
+    if not files.exists(path) { return "" }
+    try {
+        string body = files.read(path)
+        Array[int] bs = strings.to_bytes(body)
+        return strings.from_bytes(crypto.sha256_bytes(bs)).to_hex()
+    } catch e {
+        return ""
+    }
+}
+
+// ==================== 路径 ====================
+func env_or(string key, string dflt): string {
+    var v = _env(key)
+    if v == null { return dflt }
+    string s = _str(v)
+    if s == "" { return dflt }
+    return s
+}
+
+export func update_dir(): string {
+    string base = env_or("LOCALAPPDATA", dirs.script_dir())
+    return dirs.join(base, "FoxMusic", "update")
+}
+
+// 当前运行的可执行文件（打包后的 FoxMusic.exe）；开发态（脚本运行）找不到 ⇒ 空串
+export func target_exe(): string {
+    string p = dirs.join(dirs.script_dir(), "FoxMusic.exe")
+    if files.exists(p) { return p }
+    return ""
+}
+
+// ==================== 后台线程 ====================
+
+// 检查更新：GET releases/latest → 解析 tag / 资产 → 经通道回传
+func check_worker(any ch, string cur): bool {
+    try {
+        HttpClient client = net.createClient()
+        if not client.isOk() {
+            sendmsg(ch, ["err", "无法初始化网络组件"])
+            return false
+        }
+        defer client.close()
+        client.setTimeout(10000)
+        client.setSSLVerify(false, false)
+        client.setUserAgent("FoxMusic-UpdateCheck")
+        Response resp = client.get(UPD_API)
+        if not resp.ok() {
+            sendmsg(ch, ["err", "无法访问 GitHub（HTTP " + _str(resp.statusCode) + "）"])
+            return false
+        }
+        var j = jsons.decode(resp.body) as Dict[string, any]
+        if j == null {
+            sendmsg(ch, ["err", "返回内容无法解析"])
+            return false
+        }
+        string tag = jsons.get_str(j, "tag_name", "")
+        if tag == "" {
+            sendmsg(ch, ["err", "未找到版本号"])
+            return false
+        }
+        if not newer(tag, cur) {
+            sendmsg(ch, ["none", tag])
+            return true
+        }
+        string url = ""
+        string sha = ""
+        int size = 0
+        var assets = jsons.get_obj(j, "assets")
+        if assets is Array => arr {
+            int i = 0
+            while i < arr.len() {
+                var one = arr[i] as Dict[string, any]
+                if one != null {
+                    string nm = jsons.get_str(one, "name", "")
+                    if nm == UPD_ASSET {
+                        url = jsons.get_str(one, "browser_download_url", "")
+                        size = jsons.get_int(one, "size", 0)
+                        sha = clean_digest(jsons.get_str(one, "digest", ""))
+                    }
+                }
+                i = i + 1
+            }
+        }
+        if url == "" {
+            sendmsg(ch, ["err", "新版本未附带 Windows 程序（" + UPD_ASSET + "）"])
+            return true
+        }
+        sendmsg(ch, ["ok", tag, _str(size), sha, url])
+    } catch e {
+        sendmsg(ch, ["err", "检查更新出错：" + e.msg])
+    }
+    return true
+}
+
+// 下载更新包：分片 Range 写盘 → 大小 / SHA-256 校验 → 回传 done / fail
+func download_worker(any ch, string url, string outpath, string expectSha, int expectSize): bool {
+    try {
+        HttpClient client = net.createClient()
+        if not client.isOk() {
+            sendmsg(ch, ["fail", "无法初始化网络组件"])
+            return false
+        }
+        defer client.close()
+        client.setUserAgent("FoxMusic-Updater")
+        client.setTimeout(30000)
+        client.setSSLVerify(false, false)
+        int got = 0
+        int fails = 0
+        while true {
+            int end = got + UPD_CHUNK - 1
+            client.replaceHeaders(["Range: bytes=" + _str(got) + "-" + _str(end)])
+            Response resp = client.get(url)
+            if resp.statusCode == 200 {
+                // 服务端忽略 Range ⇒ 整包覆盖写（进度一步到位，但结果正确 ✓）
+                files.write(outpath, resp.rawBody())
+                got = fsize(outpath)
+                sendmsg(ch, ["progress", _str(got), _str(if expectSize > 0 then expectSize else got)])
+                break
+            }
+            if resp.statusCode == 416 {
+                break
+            }
+            if resp.statusCode != 206 {
+                fails = fails + 1
+                if fails > 3 {
+                    sendmsg(ch, ["fail", "下载失败（HTTP " + _str(resp.statusCode) + "）"])
+                    return false
+                }
+                continue
+            }
+            string raw = resp.rawBody()
+            if raw.byte_len() == 0 { break }
+            if got == 0 {
+                files.write(outpath, raw)
+            } else {
+                var f = files.open(outpath, "ab")
+                defer f.close()      // 每片都关；中途异常也不漏句柄 ✓
+                f.write(raw)
+            }
+            got = fsize(outpath)
+            sendmsg(ch, ["progress", _str(got), _str(expectSize)])
+            fails = 0
+            if expectSize > 0 and got >= expectSize { break }
+            if raw.byte_len() < UPD_CHUNK { break }
+        }
+        int finalSize = fsize(outpath)
+        if expectSize > 0 and finalSize != expectSize {
+            sendmsg(ch, ["fail", "下载不完整（" + _str(finalSize) + " / " + _str(expectSize) + " 字节）"])
+            return false
+        }
+        if expectSha != "" {
+            string sha = sha256_file(outpath)
+            if strings.to_lower(sha) != strings.to_lower(expectSha) {
+                try { files.delete(outpath) } catch e { print("[update] 删除坏包失败：" + e.msg + "\n") }
+                sendmsg(ch, ["fail", "SHA-256 校验不通过，已丢弃下载的文件"])
+                return false
+            }
+        }
+        sendmsg(ch, ["done", outpath, _str(finalSize)])
+        return true
+    } catch e {
+        sendmsg(ch, ["fail", "下载出错：" + e.msg])
+    }
+    return true
+}
+
+func sendmsg(any ch, Array[string] msg) {
+    if ch is Channel {
+        var c = ch
+        c.try_send(msg)
+    }
+}
+
+// ==================== 对外接口（主线程调用）====================
+
+export func state(): int { return gState }
+export func seq(): int { return gSeq }
+export func latest_tag(): string { return gTag }
+export func asset_size(): int { return gSize }
+export func got_bytes(): int { return gGot }
+export func last_error(): string { return gErr }
+export func was_manual(): bool { return gManual }
+export func applied(): bool { return gApplied }
+
+export func set_current_version(string cur) {
+    if gCur == "" { gCur = cur }
+}
+
+func set_state(int s) {
+    gState = s
+    gSeq = gSeq + 1
+}
+
+export func progress_pct(): int {
+    if gSize <= 0 { return 0 }
+    int p = gGot * 100 / gSize
+    if p > 100 { p = 100 }
+    if p < 0 { p = 0 }
+    return p
+}
+
+export func status_text(): string {
+    if gState == ST_CHECKING { return "正在检查更新…" }
+    if gState == ST_UP_TO_DATE { return "当前已是最新版本（v" + gCur + "）" }
+    if gState == ST_FOUND { return "发现新版本 " + gTag + "（当前 v" + gCur + "）" }
+    if gState == ST_DOWNLOADING {
+        return "正在下载更新 " + gTag + "：" + _str(progress_pct()) + "%（"
+            + strings.fmt_size(gGot) + " / " + strings.fmt_size(gSize) + "）"
+    }
+    if gState == ST_READY { return "更新 " + gTag + " 已下载并校验通过，重启即可生效" }
+    if gState == ST_DLFAIL { return "更新下载失败：" + gErr }
+    if gState == ST_ERROR { return "更新检查失败：" + gErr }
+    return "当前版本 v" + gCur + "（未检查更新）"
+}
+
+export func start_check(string cur, bool manual): bool {
+    if gState == ST_CHECKING or gState == ST_DOWNLOADING { return false }
+    if gState == ST_READY { return false }
+    gCur = cur
+    gManual = manual
+    gErr = ""
+    gTag = ""
+    gUrl = ""
+    gSha = ""
+    gSize = 0
+    gGot = 0
+    gCh = threads.channel(16)
+    set_state(ST_CHECKING)
+    Channel c = gCh
+    string cv = cur
+    threads.start(func() { check_worker(c, cv) })
+    return true
+}
+
+export func start_download(): bool {
+    if gState != ST_FOUND and gState != ST_DLFAIL { return false }
+    if gUrl == "" { return false }
+    string dir = update_dir()
+    try {
+        if not dirs.exists(dir) { dirs.mkdir_p(dir) }
+    } catch e {
+        gErr = "无法创建更新目录：" + e.msg
+        set_state(ST_DLFAIL)
+        return false
+    }
+    string outp = dirs.join(dir, "FoxMusic-" + gTag + ".exe")
+    try {
+        if files.exists(outp) { files.delete(outp) }
+    } catch e {
+        print("[update] 清理旧包失败：" + e.msg + "\n")
+    }
+    gGot = 0
+    gErr = ""
+    gCh = threads.channel(64)
+    set_state(ST_DOWNLOADING)
+    Channel c = gCh
+    string url = gUrl
+    string sha = gSha
+    int sz = gSize
+    threads.start(func() { download_worker(c, url, outp, sha, sz) })
+    return true
+}
+
+// 排空通道 → 推进状态机（主线程每拍调用一次）
+export func tick() {
+    if gCh is Channel => ch {
+        var msg = ch.try_receive()
+        int n = 0
+        while msg != null and n < 128 {
+            if msg is Array => mv {
+                string kind = _str(mv[0])
+                if kind == "ok" {
+                    gTag = _str(mv[1])
+                    gSize = _int(_str(mv[2]))
+                    gSha = _str(mv[3])
+                    gUrl = _str(mv[4])
+                    set_state(ST_FOUND)
+                } eif kind == "none" {
+                    gTag = _str(mv[1])
+                    set_state(ST_UP_TO_DATE)
+                } eif kind == "err" {
+                    gErr = _str(mv[1])
+                    set_state(ST_ERROR)
+                } eif kind == "progress" {
+                    gGot = _int(_str(mv[1]))
+                    int tot = _int(_str(mv[2]))
+                    if tot > 0 { gSize = tot }
+                } eif kind == "done" {
+                    gNewPath = _str(mv[1])
+                    gGot = _int(_str(mv[2]))
+                    set_state(ST_READY)
+                } eif kind == "fail" {
+                    gErr = _str(mv[1])
+                    set_state(ST_DLFAIL)
+                }
+            }
+            msg = ch.try_receive()
+            n = n + 1
+        }
+        // 终态后通道不再需要
+        if gState == ST_FOUND or gState == ST_UP_TO_DATE or gState == ST_ERROR
+           or gState == ST_READY or gState == ST_DLFAIL {
+            gCh = null
+        }
+    }
+}
+
+// 启动外部 updater：写脚本到更新目录 → wscript 隐藏启动 → 返回 true（调用方随后退出）
+export func launch_updater(): bool {
+    if gState != ST_READY { gErr = "更新包尚未就绪"; return false }
+    if gNewPath == "" or not files.exists(gNewPath) {
+        gErr = "更新包已不存在"
+        set_state(ST_ERROR)
+        return false
+    }
+    string target = target_exe()
+    if target == "" {
+        gErr = "当前不是打包后的 FoxMusic.exe，无法自动替换"
+        set_state(ST_ERROR)
+        return false
+    }
+    string resUpd = dirs.join(dirs.res_dir(), "updater")
+    string ps1Src = dirs.join(resUpd, "updater.ps1")
+    string vbsSrc = dirs.join(resUpd, "launch.vbs")
+    if not files.exists(ps1Src) or not files.exists(vbsSrc) {
+        gErr = "缺少更新脚本资源（updater.ps1 / launch.vbs）"
+        set_state(ST_ERROR)
+        return false
+    }
+    try {
+        string dir = update_dir()
+        if not dirs.exists(dir) { dirs.mkdir_p(dir) }
+        string ps1 = dirs.join(dir, "updater.ps1")
+        string vbs = dirs.join(dir, "launch.vbs")
+        files.write(ps1, files.read(ps1Src))
+        files.write(vbs, files.read(vbsSrc))
+        string resFile = dirs.join(dir, "result.txt")
+        if files.exists(resFile) { files.delete(resFile) }
+        string cmd = "wscript.exe //B //Nologo \"" + vbs + "\" \"" + ps1 + "\" \"" + target
+            + "\" \"" + gNewPath + "\" \"" + resFile + "\" \"" + gTag + "\""
+        threads.start(func() {
+            try {
+                ExecResult? _r = _exec(cmd, 15000)
+            } catch e {
+                print("[update] 启动更新脚本失败：" + e.msg + "\n")
+            }
+        })
+        gApplied = true
+        return true
+    } catch e {
+        gErr = "启动更新程序失败：" + e.msg
+        set_state(ST_ERROR)
+        return false
+    }
+}
+
+// 新版首次启动时读取更新结果（ok vX / fail:原因），读完即删；无结果 ⇒ ""
+export func consume_result(): string {
+    string resFile = dirs.join(update_dir(), "result.txt")
+    if not files.exists(resFile) { return "" }
+    string txt = ""
+    try {
+        txt = strings.trim(files.read(resFile))
+    } catch e {
+        txt = ""
+    }
+    try { files.delete(resFile) } catch e { print("[update] 删除结果文件失败：" + e.msg + "\n") }
+    if txt == "" { return "" }
+    if txt.len() >= 2 and txt.slice(0, 1) == "ok" {
+        string tag = strings.trim(txt.slice(2, txt.len()))
+        if tag == "" { return "已完成自动更新" }
+        return "已自动更新到 " + tag
+    }
+    string detail = txt
+    if txt.len() >= 5 and txt.slice(0, 4) == "fail:" {
+        detail = txt.slice(5, txt.len())
+    }
+    return "上次自动更新没有完成（" + detail + "），已保留原版本；可到 GitHub Releases 手动下载新版"
+}

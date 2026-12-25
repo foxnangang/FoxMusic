@@ -1,0 +1,52 @@
+// ★ FoxMusic 修改声明（2026-12-25）：本文件为 FoxMusic 新增测试；原归属声明见 NOTICE。
+// test_update.leno — 自动更新的纯逻辑回归（离线、无需网络 ✓）
+//   版本比较（parse_ver / newer）、digest 规范化、文件 SHA-256、初始状态文案
+// 跑（仓库根目录）：<发行包>\leno.exe app\test\test_update.leno
+import files
+import dirs
+import "../fox_update.leno" as fx
+
+main() {
+    print("=== 自动更新纯逻辑 ===")
+
+    // ① 版本解析：v 前缀 / 后缀 / 缺段
+    Array[int] v1 = fx.parse_ver("v1.1.0")
+    assert_eq(v1.len(), 3)
+    assert_eq(v1[0], 1)
+    assert_eq(v1[1], 1)
+    assert_eq(v1[2], 0)
+    Array[int] v2 = fx.parse_ver("1.2.3-beta")
+    assert_eq(v2[0], 1)
+    assert_eq(v2[1], 2)
+    assert_eq(v2[2], 3)
+    assert_eq(fx.parse_ver("").len(), 0)
+
+    // ② 比较规则
+    assert_eq(fx.newer("v1.1.0", "1.0.0"), true)
+    assert_eq(fx.newer("v2.0.0", "v1.9.9"), true)
+    assert_eq(fx.newer("v1.0.1", "v1.0.0"), true)
+    assert_eq(fx.newer("v1.0.0", "v1.0.0"), false)
+    assert_eq(fx.newer("v1.0.0", "v1.0.1"), false)
+    assert_eq(fx.newer("v1.0", "1.0.0"), false)      // 缺段按 0：1.0 == 1.0.0
+    assert_eq(fx.newer("v1.1", "1.0.9"), true)
+
+    // ③ digest 规范化（GitHub assets[].digest = "sha256:<hex>"）
+    assert_eq(fx.clean_digest("sha256:ABCDEF0123"), "abcdef0123")
+    assert_eq(fx.clean_digest("SHA256:AbCd"), "abcd")
+    assert_eq(fx.clean_digest("md5:1234"), "")
+
+    // ④ 文件 SHA-256（"abc" 的已知摘要）
+    string dir = fx.update_dir()
+    if not dirs.exists(dir) { dirs.mkdir_p(dir) }
+    string tmp = dirs.join(dir, "_test_hash.txt")
+    files.write(tmp, "abc")
+    assert_eq(fx.sha256_file(tmp), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+    files.delete(tmp)
+    assert_eq(fx.sha256_file(dirs.join(dir, "_no_such_file.txt")), "")
+
+    // ⑤ 初始状态文案
+    fx.set_current_version("9.9.9")
+    assert_eq(fx.state(), fx.ST_IDLE)
+    print("   status=" + fx.status_text())
+    print("通过 ✓")
+}
