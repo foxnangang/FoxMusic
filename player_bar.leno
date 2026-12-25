@@ -1624,14 +1624,14 @@ export struct PlayerBar {
 //     （这些符号只写在注释里 ✓ —— 注释不参与渲染 ✓）
 func song_text(Player q): string {
     // ★ 2026-10-09 改（队列来源变成"界面那张表"）：空队列时的提示也跟着换 ✓
-    if q.count() == 0 { return "双击表格里的一首就能听（没下过的会边下边播）" }
+    if q.count() == 0 { return "双击歌曲即可试听" }
     return pl.split_title(q.current_name())
 }
 
 //   ★ 2026-10-21：边下边播 / 缓冲中的提示**不再占歌手行**（用户要求）——
 //     改由 `stream_hint()` 返回、画在进度条下面（见 seekBar.on_draw ✓）
 func artist_text(Player q): string {
-    if q.count() == 0 { return "下几首就有得听了（也可以双击表格里的一首）" }
+    if q.count() == 0 { return "下载或双击歌曲即可播放" }
     // ★ 2026-10-16：把**最近一次失败原因**显示出来 —— 字段 `err` 一直都有（打开失败 / 流建不起来 /
     //   "这首正在下载窗口里下着" 都会写它 ✓），但界面上从来没有显示它的地方 ✗✗
     //   ⇒ 用户看到的就是"点了播放、只有歌名、不出声、也没任何提示"，纯粹莫名其妙 ✗（实测反馈 ✓）

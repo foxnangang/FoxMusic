@@ -80,7 +80,7 @@ export func search_headers(): Array[string] {
 export struct SearchPage {
     // ===== 本页给宿主读/设的几个入参（见文件头：set_* 必须在 make_* 之前 ✓）=====
     string rowIcon = ""              // 歌名前的行图标（images/music.png ✓）
-    int wantLimit = 20               // 每源条数（设置里记住的；已钳到 LIMIT_MIN..LIMIT_MAX ✓）
+    int wantLimit = 10               // 每源条数（设置里记住的；已钳到 LIMIT_MIN..LIMIT_MAX ✓）
     string wantFmt = ""              // 格式过滤的**用户偏好**（"" = 全部 ✓ 见 fmtPref 的注释 ✓）
     Array[string] wantSources = []   // 上次勾过的音源 id
     bool wantSourcesSet = false      // false = 从没存过 ⇒ 出厂默认"可用即勾" ✓
@@ -94,11 +94,11 @@ export struct SearchPage {
     Button btnSearch
     Button btnStop               // 搜索中可点「停止」，立即收起等待并保留已搜到的结果
     bool cancelFlag = false
+    int mergedCount = 0          // 本次搜索合并掉的重复条数（状态栏提示用）
     ComboBox fmtBox
     SpinBox limitSpin
     Table table
     Button dlCheckedBtn
-    Button dlSelBtn
     Button selAllBtn
     Button selNoneBtn
     Label countLbl
@@ -465,10 +465,11 @@ export struct SearchPage {
             return
         }
         int limit = _int(limitSpin.get_text())
-        if limit < 1 { limit = 20 }
+        if limit < 1 { limit = 10 }
 
         searching = true
         cancelFlag = false
+        mergedCount = 0
         searchErr = ""
         searchHidden = 0
         hiddenNoLink = 0
@@ -481,7 +482,6 @@ export struct SearchPage {
         btnSearch.set_enabled(false)
         set_stop_ui(true)
         dlCheckedBtn.set_enabled(false)
-        dlSelBtn.set_enabled(false)
         countLbl.set_text("已选 0 / 0 首")
         stateLbl.set_text("正在搜索「" + keyword + "」（音源：" + strings.join(srcs, "、") + "，可点「停止」）…")
         busyPhase = 5
@@ -590,8 +590,10 @@ export struct SearchPage {
             i = i + 1
         }
         if changed {
-            allRows = searchRowsB
-            keptRows = eng.keep_downloadable(searchRowsB)
+            Array[Array[string]] ded = searchRowsB
+            if dlset.load().dedupe { ded = eng.dedupe_rows(searchRowsB) }
+            allRows = ded
+            keptRows = eng.keep_downloadable(ded)
             recount_hidden()
             apply_visibility()
         }
@@ -668,6 +670,11 @@ export struct SearchPage {
             idx = idx + 1
         }
         searchThreads = []
+        if dlset.load().dedupe {
+            int before = rows.len()
+            rows = eng.dedupe_rows(rows)
+            mergedCount = before - rows.len()
+        }
         Array[Array[string]] kept = eng.keep_downloadable(rows)
         allRows = rows                  // 全部留着：勾「显示未找到直链」/「重试隐藏」时要用 ✓
         keptRows = kept
@@ -882,7 +889,9 @@ export struct SearchPage {
             if fmt_want() != "" {
                 fnote = "；当前按格式 " + fmt_want() + " 显示 " + _str(songs.len()) + " 首"
             }
-            stateLbl.set_text("搜索完成：" + _str(rows.len()) + " 首（默认不勾选）" + hid + fnote)
+            string mnote = ""
+            if mergedCount > 0 { mnote = "；已合并 " + _str(mergedCount) + " 首重复" }
+            stateLbl.set_text("搜索完成：" + _str(rows.len()) + " 首（默认不勾选）" + hid + fnote + mnote)
         }
         // ★ 搜索自检收尾（`DSEARCH` ✓）：打印与"要不要接着跑/退出"都归**宿主**（那些是它的全局量 ✓）
         if searchDone != null { searchDone(rows.len(), searchHidden, _int(times.ms()) - searchT0) }
@@ -1040,8 +1049,7 @@ export struct SearchPage {
         retryHiddenBtn = SDL3.createButton({w: 84, h: 26, text: "重试隐藏", type: "dark", font_size: 12})
         retryHiddenBtn.set_tip("把没直链 / 只有试听片段的歌再取一次直链")
         retryHiddenBtn.on_click(func() { start_retry_hidden() })
-        retryHiddenBtn.set_enabled(false)
-        row1.add(retryHiddenBtn, {grow: 0, shrink: 0, basis: 84, align: 3})
+        retryHiddenBtn.set_enabled(false)    // 按钮不摆进搜索行：入口移到结果右键菜单（主界面更清爽）
         row1.add(SDL3.createLabel({text: "每源条数", font_size: 13}), {grow: 0, shrink: 0, align: 1})
         // ★ 条数记忆（2026-10-08 ✓）：初值取设置里的（读盘时已钳到 LIMIT_MIN..LIMIT_MAX ✓）；
         //   范围也直接引 dl_settings 的常量 ⇒ 控件与钳位**只有一处口径**（不会对不上 ✗）
@@ -1065,6 +1073,9 @@ export struct SearchPage {
         SDL3.markFrameRedraw()
     }
 
+    // 供宿主右键菜单调用：重试隐藏项
+    func retry_hidden_now() { start_retry_hidden() }
+
     // ---- ② 音源勾选框：**追加到宿主给的那一行**里（那一行还装着宿主的"输出目录 + 选择目录" ✓
     //        ⇒ 顺序：音源复选框 -> 弹性空隙 -> 输出目录…… 与拆分前**一模一样** ✓）----
     func build_sources_into(HBox row) {
@@ -1079,9 +1090,14 @@ export struct SearchPage {
             //   · 存过 ⇒ 只勾当时勾过的那几个；**不可用的音源一律强制不勾** ✓（哪怕文件里勾着 ✗）
             //   · "全不勾"也是一种选择（空数组 ✓）⇒ 不能跟"没存过"混为一谈 ✗ 见 wantSourcesSet ✓
             bool want = avail
-            if avail and wantSourcesSet {
-                want = false
-                for wantSources to w { if w == id { want = true } }
+            if avail {
+                if wantSourcesSet {
+                    want = false
+                    for wantSources to w { if w == id { want = true } }
+                } else {
+                    // 首次默认只勾最快最稳的两家（搜索结果再多源轮询去重）
+                    want = (id == "kuwo" or id == "netease")
+                }
             }
             CheckBox box = SDL3.createCheckBox({text: name, checked: want, enabled: avail, font_size: 13, tip: note})
             // 勾选变化：落盘记住（点搜索时仍会现取一遍 ⇒ 两不冲突 ✓）
@@ -1107,11 +1123,6 @@ export struct SearchPage {
         // ★ 2026-10-10（用户口径）：开局就**可点**（不必等搜索结果）—— 空任务照样把窗口开出来 ✓
         dlCheckedBtn.set_enabled(true)
         row3.add(dlCheckedBtn, {grow: 0, shrink: 0, basis: 140, align: 3})
-        dlSelBtn = SDL3.createButton({w: 120, h: 30, text: "下载选中行", font_size: 13})
-        dlSelBtn.set_tip("下载表格里当前选中的行（Ctrl/Shift 可多选）")
-        dlSelBtn.on_click(func() { if dlSelected != null { dlSelected() } })
-        dlSelBtn.set_enabled(false)
-        row3.add(dlSelBtn, {grow: 0, shrink: 0, basis: 120, align: 3})
         // 歌词开关：紧跟在两个下载按钮后面（它是"下载"的选项，语义上属于下载这一组），
         // 后面用一条竖线把"下载动作"与"表格选择"分开，避免三类控件挤成一团（2026-10-07 调整 ✓）
         //   ★ 它由**宿主**建（值来自设置 ✓ 见 run() 里的 lyricBox.set_checked ✓），本页只摆+接线 ✓
@@ -1221,7 +1232,6 @@ export struct SearchPage {
             empty_text: "还没有结果 —— 输入关键词后回车搜索"
         })
         table.on_check(func(int col, Array[int] checked) { update_count() })
-        table.on_select(func(int row) { dlSelBtn.set_enabled(row >= 0) })
         // ★ 双击 = **播放**（2026-10-09 二次改 ✓ 边下边播）：从该行起播**整张表** ——
         //   已下载的直接播、没下过的**边下边播**（见宿主的 playFrom ✓）；回车（RETURN）也走这条回调 ✓
         table.on_dbl_click(func(int row, int col) { if dblPlay != null { dblPlay(row) } })
@@ -1244,7 +1254,7 @@ export struct SearchPage {
         var statusRow = SDL3.createHBox({h: 24, pad_x: 0, pad_y: 0, spacing: 12})
         stateLbl = SDL3.createLabel({text: "就绪", font_size: 13})
         statusRow.add(stateLbl, {grow: 1, shrink: 1, align: 1})
-        statusRow.add(SDL3.createLabel({text: "双击 = 播放（可边下边播）· 右键 = 更多", font_size: 12}), {grow: 0, shrink: 0, align: 2})
+        statusRow.add(SDL3.createLabel({text: "双击播放 · 右键菜单", font_size: 12}), {grow: 0, shrink: 0, align: 2})
         return statusRow
     }
 }

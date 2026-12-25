@@ -102,7 +102,6 @@ export func sources(): Array[Array[string]] {
     out.add(["netease", "网易云", "1", "weapi（AES×2 + RSA）；未登录只有 320k mp3，付费曲无直链"])
     out.add(["kugou", "酷狗", "1", "移动端搜索 + CDN 取链（免签名）；免费曲能给 flac，付费曲无直链"])
     out.add(["qq", "QQ音乐", "1", "官方 musicu.fcg（需设备指纹 QIMEI36）；免费曲能给 flac，付费曲无直链"])
-    out.add(["migu", "咪咕", "0", "待移植"])
     out.add(["yinyueku", "音乐库", "1", "聚合站 api.php（免登录免签名）；代价：列表体积要逐首取直链探出来"])
     return out
 }
@@ -484,6 +483,46 @@ export func probe_rows_budget(Array[Array[string]] rows, int budget): Array[Arra
 //     （实测：连续片 8.06 s，轮转片 6.5 s，k=8 ✓）
 //   ★ 不重不漏是**硬要求**（丢一首＝少一首歌，重一首＝表格与 songs 下标错位 ✗✗）
 //     ⇒ 放在引擎里当纯函数，离线回归能直接压它（见 test/test_parallel_dl.leno ✓）
+// ==================== 多源结果去重 ====================
+// 同一个「歌名 + 歌手」在多个源出现 ⇒ 只留一首：优先音质高（flac/ape/wav > m4a/aac > ogg > mp3），
+// 同档比体积；保留首次出现的位置。歌名/歌手都空的行不合并。
+func row_quality(Array[string] row): int {
+    string e = strings.to_lower(srow.rowext(row))
+    if e == "flac" or e == "wav" or e == "ape" or e == "alac" { return 4 }
+    if e == "m4a" or e == "aac" { return 3 }
+    if e == "ogg" { return 2 }
+    if e == "mp3" { return 1 }
+    return 0
+}
+
+export func dedupe_key(Array[string] row): string {
+    return strings.to_lower(srow.rowname(row)).trim() + "|" + strings.to_lower(srow.rowartist(row)).trim()
+}
+
+export func dedupe_rows(Array[Array[string]] rows): Array[Array[string]] {
+    Array[Array[string]] out = []
+    Array[string] keys = []
+    for rows to r {
+        string k = dedupe_key(r)
+        if k == "|" { out.add(r); continue }
+        int found = -1
+        int i = 0
+        while i < keys.len() {
+            if keys[i] == k { found = i; break }
+            i = i + 1
+        }
+        if found < 0 {
+            keys.add(k)
+            out.add(r)
+        } else {
+            int oldScore = row_quality(out[found]) * 100000000 + srow.rowbytes(out[found])
+            int newScore = row_quality(r) * 100000000 + srow.rowbytes(r)
+            if newScore > oldScore { out[found] = r }
+        }
+    }
+    return out
+}
+
 export func slice_rows(Array[Array[string]] rows, int k): Array[Array[Array[string]]] {
     Array[Array[Array[string]]] parts = []
     int total = rows.len()

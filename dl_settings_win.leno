@@ -109,6 +109,12 @@ func build_body(Window parent, string defaultCache, OverlayDialog ov, func(DlSet
     CheckBox lyr = SDL3.createCheckBox({text: "默认同时保存歌词（.lrc）", checked: cur.lyric, font_size: 13})
     root.add(lyr, {grow: 0, shrink: 0, align: 1})
 
+    // ---- 多源去重（默认开）----
+    CheckBox ded = SDL3.createCheckBox({text: "合并多源重复歌曲（同名同歌手只留音质最好的一首）",
+                                        checked: cur.dedupe, font_size: 13})
+    ded.set_tip("搜索后按「歌名 + 歌手」去重，优先保留无损 / 体积更大的那一首；关闭则各源结果全部列出")
+    root.add(ded, {grow: 0, shrink: 0, align: 1})
+
     // ---- 下载文件名顺序（★ 2026-12-02，用户反馈）----
     var rowName = SDL3.createHBox({h: 34, pad_x: 0, pad_y: 0, spacing: 10})
     rowName.add(SDL3.createLabel({text: "下载文件名顺序", font_size: 13}), {grow: 1, shrink: 1, align: 1})
@@ -231,6 +237,7 @@ func build_body(Window parent, string defaultCache, OverlayDialog ov, func(DlSet
         DlSettings d = new DlSettings()
         spin.set_value(_float(d.workers))
         lyr.set_checked(d.lyric)
+        ded.set_checked(d.dedupe)
         nameBox.set_selected(0)
         fontBox.set_selected(1)
         lyricBox.set_selected(0)
@@ -259,6 +266,7 @@ func build_body(Window parent, string defaultCache, OverlayDialog ov, func(DlSet
         DlSettings s = cfg.load()
         s.workers = cfg.clamp_workers(_int(spin.get_text()))
         s.lyric = lyr.is_checked()
+        s.dedupe = ded.is_checked()
         // 缓存目录：等于默认值 ⇒ 存 ""（跟随输出目录；以后改输出目录缓存也跟着走 ✓）
         string cd = cacheEdit.get_text().trim()
         if cd == defaultCache { cd = "" }

@@ -19,7 +19,7 @@ export const int WORKERS_MAX = 16
 // 每源条数的**硬范围**（2026-10-08 ✓）：搜索行 SpinBox 的 min/max 直接引这两个 ⇒ 不会两处对不上 ✗
 export const int LIMIT_MIN = 5
 export const int LIMIT_MAX = 50
-export const int LIMIT_DEF = 20
+export const int LIMIT_DEF = 10
 
 // 音量 / 循环档 / 主窗口尺寸的**硬范围与出厂值**（2026-10-11 ✓ —— 设置读写、界面套初值共用，
 //   一处口径 ✓）：音量与滑动条同一套**整数** 0..100（不是 0..1 浮点 ✗ 免得两头换算对不上 ✓）
@@ -44,7 +44,7 @@ export const int FONT_DEF = 100
 export struct DlSettings {
     int workers = 4      // 并行下载线程数（**多首歌同时下**）；默认值见 dl_engine.DL_DEFAULT_WORKERS
     bool lyric = true    // 启动时默认勾上"同时下载歌词"
-    int limit = 20       // 每源条数（搜索行那个 SpinBox ✓ 记住上次用的 ✓ 2026-10-08）
+    int limit = 10       // 每源条数（默认 10：5 源×20 太慢）（搜索行那个 SpinBox ✓ 记住上次用的 ✓ 2026-10-08）
     // 勾选的音源 id（**真数组**存 JSON ✓ 2026-10-08）：
     //   · 空数组 = 用户**一个都不要**（这跟"从没存过"是两回事 ⇒ 靠下面的 sourcesSet 区分 ✓）
     //   · `jsons.keys` 现在就是 `Array[string]`、`is Array[string]` 收窄也已在语言侧修好 ✓
@@ -62,7 +62,7 @@ export struct DlSettings {
     int volume = 80         // 播放条音量 0..100（与滑动条同一套整数口径 ✓ = VOLUME_DEF）
     int loop = 1            // 循环档 0=关 / 1=列表 / 2=单曲（= LOOP_DEF，与 LOOP_* 同一套数 ✓）
     string outdir = ""      // 输出目录（"" = 没选过 ⇒ 应用走"脚本目录/downloads" ✓）
-    string fmt = ""         // 搜索页格式过滤（"" = 全部格式；否则是**小写扩展名** ✓ 如 "flac"）
+    string fmt = "mp3"      // 搜索页格式过滤（默认 mp3 省空间；"" = 全部格式，其它为小写扩展名）
     // ★ 2026-12-18：原 bangSrc / bangId / bangOnly（榜单页记忆）随榜单页退役去掉 ✓
     //   （旧配置文件里若还留着这三个键，load 不再读 ⇒ 无影响 ✓）
     int winW = 0            // 主窗口尺寸（0 = 没存过 ⇒ 用 WIN_W_DEF / WIN_H_DEF ✓）
@@ -78,6 +78,8 @@ export struct DlSettings {
     // ★ 2026-12-02：歌词模式（"both" 双语 / "orig" 原文 / "trans" 译文）
     //   网易云、酷我支持；酷狗/QQ/音乐库没有译文 ⇒ 按原文存
     string lyricmode = "both"
+    // ★ 2026-12-25：搜索后合并多源重复歌曲（同名+同歌手只留音质最好的一首）
+    bool dedupe = true
 }
 
 // 界面字号钳位（脏值回落 100 ✓）
@@ -219,6 +221,8 @@ export func load(): DlSettings {
         if m.has("loop") { s.loop = clamp_loop(jsons.get_int(m, "loop", s.loop)) }
         if m.has("outdir") { s.outdir = jsons.get_str(m, "outdir", "") }
         if m.has("fmt") { s.fmt = jsons.get_str(m, "fmt", "") }
+        // 旧版本（v1）里 fmt 为空 = 全部格式 ⇒ 升级后按新默认 mp3 走一次
+        if jsons.get_int(m, "version", 1) < 2 and s.fmt == "" { s.fmt = "mp3" }
         // ★ 2026-12-18：bangSrc / bangId / bangOnly 随榜单页退役去掉（旧文件里的键不再读 ✓）
         if m.has("winW") { s.winW = clamp_win_w(jsons.get_int(m, "winW", 0)) }
         if m.has("winH") { s.winH = clamp_win_h(jsons.get_int(m, "winH", 0)) }
@@ -226,6 +230,7 @@ export func load(): DlSettings {
         if m.has("nameorder") { s.nameorder = clamp_nameorder(jsons.get_str(m, "nameorder", s.nameorder)) }
         if m.has("fontscale") { s.fontscale = clamp_fontscale(jsons.get_int(m, "fontscale", s.fontscale)) }
         if m.has("lyricmode") { s.lyricmode = clamp_lyricmode(jsons.get_str(m, "lyricmode", s.lyricmode)) }
+        if m.has("dedupe") { s.dedupe = jsons.get_bool(m, "dedupe", true) }
     }
     return s
 }
@@ -246,7 +251,7 @@ export func save(DlSettings s): bool {
     //     （当时"丢"的真因是本文件写过的 `if s.sourcesSet` 守卫为假，测试又没给标志赋值 ✓）
     //   ⚠ `sourcesSet` 一起落盘 ⇒ 读写对称："存过没"不会因为文件里多/少一个键而变味 ✓
     try {
-        jsons.write_file(store_path(), {version: 1, workers: w, lyric: s.lyric, limit: l,
+        jsons.write_file(store_path(), {version: 2, workers: w, lyric: s.lyric, limit: l,
                                         sources: s.sources, sourcesSet: s.sourcesSet,
                                         // ★ 2026-10-11：音量 / 循环 / 输出目录 / 格式过滤 / 窗口尺寸
                                         //   （★ 2026-12-18：bangSrc / bangId / bangOnly 随榜单页退役去掉 ✓）
@@ -256,7 +261,8 @@ export func save(DlSettings s): bool {
                                         cachedir: s.cachedir,
                                         nameorder: clamp_nameorder(s.nameorder),
                                         fontscale: clamp_fontscale(s.fontscale),
-                                        lyricmode: clamp_lyricmode(s.lyricmode)})
+                                        lyricmode: clamp_lyricmode(s.lyricmode),
+                                        dedupe: s.dedupe})
     } catch e {
         return false
     }

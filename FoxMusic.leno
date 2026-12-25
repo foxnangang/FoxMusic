@@ -67,6 +67,8 @@ import "./dl_history.leno" as hist           // 下载历史（`DDL` 自检要�
 import "./search_page.leno" as spg           // 搜索页（★ 2026-10-11 从本文件拧出 ✓ 同理，别名避开字段名 `page`）
 import "./dl_flow.leno" as dlf               // 下载编排 + 边下边播（★ 2026-10-11 从本文件拧出 ✓）
 import "./fox_theme.leno" as fth             // FoxMusic 浅色主题（Apple 风格：系统灰 + 白卡片 + Apple 蓝）
+import "WebNet" as net                       // 启动后静默检查 GitHub 最新发行版
+import jsons
 
 use SDL3.(Event, Renderer, Window, TitleBar, Label, Button, CheckBox, Table, ProgressBar, HBox, VBox, Edit, SpinBox, Separator, Scancode, ComboBox, ImageView)
 use dlw.DlWindow
@@ -74,6 +76,7 @@ use pb.PlayerBar
 use dlset.DlSettings
 use spg.SearchPage
 use dlf.DlFlow
+use net.(Response, HttpClient)
 
 // 歌曲行的列下标（F_ID / F_NAME / …）已收敛到 dl_engine.leno 的 `export const` ⇒ 用 `eng.F_xxx` ✓
 // （原先本文件自己复制了一份；下载窗口再拆一个文件就会变成三份 ⇒ 单一事实来源 ✓）
@@ -89,6 +92,30 @@ use dlf.DlFlow
 //   ⚠ 阶段 B 的 worker 不传通道：它只补行、不发消息（进度由 UI 侧"进入阶段 B"时显示 ✓）
 func search_src_worker(string src, string keyword, int limit, any ch): Array[Array[string]] {
     return eng.search_source(src, keyword, limit, ch)
+}
+
+// 启动后台检查更新：GET GitHub latest release → tag_name 经通道回传（失败静默忽略）
+func update_check_worker(any ch): bool {
+    try {
+        HttpClient client = net.createClient()
+        if not client.isOk() { return false }
+        defer client.close()
+        client.setTimeout(6000)
+        client.setSSLVerify(false, false)
+        client.setUserAgent("FoxMusic-UpdateCheck")
+        Response resp = client.get("https://api.github.com/repos/foxnangang/FoxMusic/releases/latest")
+        if not resp.ok() { return false }
+        var j = jsons.decode(resp.body) as Dict[string, any]
+        if j == null { return false }
+        string tag = jsons.get_str(j, "tag_name", "")
+        if tag != "" and ch is Channel {
+            var c = ch
+            c.try_send(tag)
+        }
+    } catch e {
+        return false
+    }
+    return true
 }
 
 func probe_worker(Array[Array[string]] rows): Array[Array[string]] {
@@ -238,6 +265,7 @@ struct MusicDlApp {
         selfcheck_play_tick()      // DPLAY（播放/边下边播）/ 关于 / 悬停 / 歌词浮层
         selfcheck_click_tick()     // DPCLICK / DSEEK / DCTX / DDBL / 退出路径
         selfcheck_search_tick()    // DSEARCH（自动搜索）
+        poll_update_tick()         // 启动后静默检查 GitHub 最新发行版
         // ★ 歌词面板里点了"立即下载歌词" ⇒ 由**本文件**去下（要起线程 + 开下载窗口，只有这里能做 ✓）
         //   ⚠ 拿得到歌曲 ID 的前提：当前这首**在当前播放队列里**（队列项带整行 ✓）
         //     列表里的歌（磁盘文件名）没有 ID ✗ ⇒ 老实说清"去搜索结果里右键"✓ 不瞎猜 ✗
@@ -624,6 +652,12 @@ struct MusicDlApp {
             //   它原本只在榜单表给（榜单行只带一个站点 ⇒ 想比对别的站就得换个词再搜一遍 ✓）；
             //   搜索页本来就在搜、这个词就是你刚输入的 ⇒ 再给一项只会是重复 ✗
         }
+        if page is SearchPage => spm {
+            int hc = spm.hidden_count()
+            if hc > 0 {
+                t.addContextItem({label: "重试隐藏的 " + _str(hc) + " 首", id: "retryhidden", image: micon("download_arrow.png")})
+            }
+        }
         if checked.len() > 0 {
             // ★ 菜单上写清"实际会下几首"：格式过滤开着时，勾选数与下载数会不一样 ✗
             //   （否则菜单说"下载勾选的 5 首"、实际只下 3 首 ⇒ 看着像漏了 ✓）
@@ -665,6 +699,10 @@ struct MusicDlApp {
         }
         if id == "dlchecked" {
             onDownloadChecked()             // 搜索页口径（含格式过滤 + 勾选按钮联动 ✓）
+            return
+        }
+        if id == "retryhidden" {
+            if page is SearchPage => spm2 { spm2.retry_hidden_now() }
             return
         }
         if id == "lyricrow" {
@@ -1640,6 +1678,28 @@ struct MusicDlApp {
         }
     }
 
+    // 检查更新（启动后跑一次；有新版就在状态栏提示）
+    func poll_update_tick() {
+        if not gUpdateStarted {
+            gUpdateStarted = true
+            gUpdateCh = threads.channel(8)
+            threads.start(update_check_worker, gUpdateCh)
+            return
+        }
+        if gUpdateCh is Channel {
+            var got = gUpdateCh.try_receive()
+            if got != null {
+                string tag = _str(got)
+                string cur = "v" + dlabout.APP_VERSION
+                if tag != cur {
+                    stateLbl.set_text("发现新版本 " + tag + "（当前 " + cur + "），请到 GitHub Releases 下载：github.com/foxnangang/FoxMusic/releases")
+                    SDL3.markFrameRedraw()
+                }
+                gUpdateCh = null
+            }
+        }
+    }
+
     func selfcheck_search_tick() {
         // 搜索自检（见 gAutoSearch 注释 ✓）：第 2 拍界面已建好 ⇒ 自动搜一次
         if gAutoSearch != "" {
@@ -1655,6 +1715,8 @@ struct MusicDlApp {
 // 退出路径自检用：`DEXIT=<tick 数>` ⇒ 到点走**正常退出路径**（requestExit，不是 _exit 强杀 ✓）
 //   为什么要它：DSHOT/DAUTO 走的都是 `_exit(0)` 强杀 ✗ ⇒ **永远测不出"退出卡住"** ✗（本仓踩过 ✓）
 int gExitTicks = 0
+Channel? gUpdateCh = null       // 检查更新的回传通道
+bool gUpdateStarted = false     // 是否已发起（只查一次）
 
 // 歌单点击自检：`DPCLICK=1` ⇒ 用**注入真实点击**走一遍「列表」按钮 → 歌单第 3 行 ✓
 //   为什么要它：人手点没法进无人值守的断言 ✗；而**直接调控件回调**又测不出"点没点到" ✗
