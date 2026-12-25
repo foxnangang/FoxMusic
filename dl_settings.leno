@@ -1,0 +1,264 @@
+// ★ FoxMusic 改造（2026-12-25）：本文件衍生自 cheng8214/LenoMusic（Apache-2.0），已修改品牌与配置，保留原版权与致谢，详见 NOTICE。
+// dl_settings.leno — 音乐下载器的**设置**（纯逻辑：读写配置 + 取值钳位；**不 import SDL3 ⇒ 可单测 ✓**）
+//
+// 分层照 电脑清理大师：`cleaner_whitelist.leno`（纯逻辑，能被 test/ 直接单测）/ `cleaner_detail.leno`（SDL3 弹窗）
+//   ⇒ 本文件只回答"配置是什么、存哪儿、怎么读怎么写"，画界面是 dl_settings_win.leno 的事 ✓
+//
+// 存放位置（与 cleaner_whitelist 同款）：
+//   Windows  ：%APPDATA%\FoxMusic\settings.json
+//   Linux/macOS：$XDG_CONFIG_HOME 或 ~/.config/FoxMusic/settings.json
+//   ⚠ 不放在应用目录：打包后应用目录可能是只读的、或每次运行都换个临时目录 ✓
+import dirs
+import jsons
+import files
+
+// 并行下载线程数的**硬范围**（设置窗口与钳位共用 ⇒ 口径只此一处 ✓）
+export const int WORKERS_MIN = 1
+export const int WORKERS_MAX = 16
+
+// 每源条数的**硬范围**（2026-10-08 ✓）：搜索行 SpinBox 的 min/max 直接引这两个 ⇒ 不会两处对不上 ✗
+export const int LIMIT_MIN = 5
+export const int LIMIT_MAX = 50
+export const int LIMIT_DEF = 20
+
+// 音量 / 循环档 / 主窗口尺寸的**硬范围与出厂值**（2026-10-11 ✓ —— 设置读写、界面套初值共用，
+//   一处口径 ✓）：音量与滑动条同一套**整数** 0..100（不是 0..1 浮点 ✗ 免得两头换算对不上 ✓）
+export const int VOLUME_MIN = 0
+export const int VOLUME_MAX = 100
+export const int VOLUME_DEF = 80     // 出厂 = player.leno 里 Player.volume 的 0.8 ✓
+export const int LOOP_MIN = 0        // 与 player.leno 的 LOOP_OFF / LOOP_ALL / LOOP_ONE 同一套数 ✓
+export const int LOOP_MAX = 2
+export const int LOOP_DEF = 1        // 出厂 = LOOP_ALL（列表循环 ✓ 与 Player.loopMode 默认一致 ✓）
+// 窗口尺寸：下限与主界面 `win.setMinSize(780, 460)` **同一口径**（存得再小也拽回这儿 ✓）
+export const int WIN_W_MIN = 780
+export const int WIN_H_MIN = 460
+export const int WIN_W_MAX = 10000   // 上限只为防脏值（手改配置文件不至于开出个怪窗口 ✓）
+export const int WIN_H_MAX = 10000
+export const int WIN_W_DEF = 1060    // 出厂尺寸（原先硬编码在 FoxMusic 的 createWindow ✓ 挪到这儿）
+export const int WIN_H_DEF = 680
+// 界面字号（★ 2026-12-02，用户反馈：笔记本小屏字太大）：百分比，100 = 标准
+export const int FONT_MIN = 80
+export const int FONT_MAX = 120
+export const int FONT_DEF = 100
+
+export struct DlSettings {
+    int workers = 4      // 并行下载线程数（**多首歌同时下**）；默认值见 dl_engine.DL_DEFAULT_WORKERS
+    bool lyric = true    // 启动时默认勾上"同时下载歌词"
+    int limit = 20       // 每源条数（搜索行那个 SpinBox ✓ 记住上次用的 ✓ 2026-10-08）
+    // 勾选的音源 id（**真数组**存 JSON ✓ 2026-10-08）：
+    //   · 空数组 = 用户**一个都不要**（这跟"从没存过"是两回事 ⇒ 靠下面的 sourcesSet 区分 ✓）
+    //   · `jsons.keys` 现在就是 `Array[string]`、`is Array[string]` 收窄也已在语言侧修好 ✓
+    //     （见 docs/类型收窄与绑定语法改进.md ✓）⇒ 不必再"拍扁成裸串" ✗
+    Array[string] sources = []
+    // 用户**存过**勾选吗（一起落盘 ⇒ 读写对称 ✓）：
+    //   为什么不靠"数组空不空"判断 ✗ —— 空数组 = 用户一个都不要 ✓，跟"从没存过"（应用该走
+    //   出厂默认"可用音源全勾" ✓）是两码事，必须分开记 ✓
+    bool sourcesSet = false
+    // ===== ★★ 2026-10-11：「上次用的」这些也一起记住（用户实测：音量二次打开就回默认 ✗）=====
+    //   原先只记 并行数 / 默认带歌词 / 每源条数 / 音源勾选 ⇒ 下面这些**每次开机都回出厂** ✗
+    //   口径与上面几条完全一致：**落盘前先钳位**（文件里永远不会出现非法值 ✓）
+    //   ⚠ 一律**追加在末尾**（本仓约定：加字段只追加，别插中间 ✗）
+    //   ⚠ 默认值只能写字面量（不能写常量名 ✗）⇒ 这几个数与 VOLUME_DEF / LOOP_DEF 是同一套 ✓
+    int volume = 80         // 播放条音量 0..100（与滑动条同一套整数口径 ✓ = VOLUME_DEF）
+    int loop = 1            // 循环档 0=关 / 1=列表 / 2=单曲（= LOOP_DEF，与 LOOP_* 同一套数 ✓）
+    string outdir = ""      // 输出目录（"" = 没选过 ⇒ 应用走"脚本目录/downloads" ✓）
+    string fmt = ""         // 搜索页格式过滤（"" = 全部格式；否则是**小写扩展名** ✓ 如 "flac"）
+    // ★ 2026-12-18：原 bangSrc / bangId / bangOnly（榜单页记忆）随榜单页退役去掉 ✓
+    //   （旧配置文件里若还留着这三个键，load 不再读 ⇒ 无影响 ✓）
+    int winW = 0            // 主窗口尺寸（0 = 没存过 ⇒ 用 WIN_W_DEF / WIN_H_DEF ✓）
+    int winH = 0
+    // ★ 2026-10-22：试听（边下边播）缓存目录（"" = 跟随输出目录下的 `试听缓存` ✓）
+    //   为什么单独记：试听文件可能很多，用户想放到别的盘 / 定期单独清理 ✓
+    string cachedir = ""
+    // ★ 2026-12-02：下载文件名顺序（用户反馈 ✓）
+    //   "name_artist" = 歌名 - 歌手（**默认，老口径**）/ "artist_name" = 歌手 - 歌名
+    string nameorder = "name_artist"
+    // ★ 2026-12-02：界面字号百分比（80–120，100 = 标准；框架 setUIFontScale 统一乘）
+    int fontscale = 100
+    // ★ 2026-12-02：歌词模式（"both" 双语 / "orig" 原文 / "trans" 译文）
+    //   网易云、酷我支持；酷狗/QQ/音乐库没有译文 ⇒ 按原文存
+    string lyricmode = "both"
+}
+
+// 界面字号钳位（脏值回落 100 ✓）
+export func clamp_fontscale(int n): int {
+    if n < FONT_MIN { return FONT_MIN }
+    if n > FONT_MAX { return FONT_MAX }
+    return n
+}
+
+// 歌词模式只认三个值（脏值回落 both ✓）
+export func clamp_lyricmode(string v): string {
+    if v == "orig" { return "orig" }
+    if v == "trans" { return "trans" }
+    return "both"
+}
+
+// 文件名顺序只认这两个值（脏值一律回落默认 ✓）
+export func clamp_nameorder(string v): string {
+    if v == "artist_name" { return "artist_name" }
+    return "name_artist"
+}
+
+// 音量 / 循环档的钳位（脏值一律回落合法区间 ✓ 与 workers / limit 一个口径 ✓）
+export func clamp_volume(int n): int {
+    if n < VOLUME_MIN { return VOLUME_MIN }
+    if n > VOLUME_MAX { return VOLUME_MAX }
+    return n
+}
+
+export func clamp_loop(int n): int {
+    if n < LOOP_MIN { return LOOP_MIN }
+    if n > LOOP_MAX { return LOOP_MAX }
+    return n
+}
+
+// 窗口尺寸：**0 表示"没存过"**（保持 0 ⇒ 应用据此用出厂尺寸 ✓ 别把 0 钳成 780 ✗）
+export func clamp_win_w(int n): int {
+    if n <= 0 { return 0 }
+    if n < WIN_W_MIN { return WIN_W_MIN }
+    if n > WIN_W_MAX { return WIN_W_MAX }
+    return n
+}
+
+export func clamp_win_h(int n): int {
+    if n <= 0 { return 0 }
+    if n < WIN_H_MIN { return WIN_H_MIN }
+    if n > WIN_H_MAX { return WIN_H_MAX }
+    return n
+}
+
+// 钳到合法范围（设置窗口的输入、配置文件的脏值都过这里 ✓）
+export func clamp_workers(int n): int {
+    if n < WORKERS_MIN { return WORKERS_MIN }
+    if n > WORKERS_MAX { return WORKERS_MAX }
+    return n
+}
+
+// 每源条数同样钳一道（手改配置文件 / 旧版本留下的脏值 ⇒ 一律回落合法区间 ✓）
+export func clamp_limit(int n): int {
+    if n < LIMIT_MIN { return LIMIT_MIN }
+    if n > LIMIT_MAX { return LIMIT_MAX }
+    return n
+}
+
+// 某个音源 id 在不在勾选集合里（应用启动时给每个复选框定勾选态要用 ✓）
+//   ⚠ 这里用 `while` 而不是 `for ids to v` ✗ —— 那种写法的 `v` 是**元素本身**（不是下标）：
+//     `for checked to i { songs[i] }` 之所以看着对，是因为 `checked` 恰好是**下标数组**，
+//     元素也是 int ⇒ 拿来当索引用**碰巧成立** ✗（换个 `Array[string]` 立刻报"索引必须是整数"✓）
+export func sources_has(Array[string] ids, string id): bool {
+    int n = ids.len()
+    int k = 0
+    while k < n {
+        if _str(ids[k]) == id { return true }
+        k = k + 1
+    }
+    return false
+}
+
+// 配置目录（平台判断只有这一份 ✓ —— 与 cleaner_whitelist 的 store_path 同路数）
+func app_dir(): string {
+    if _os() == "windows" {
+        return dirs.join(_env_or("APPDATA", _tmpdir()), "FoxMusic")
+    }
+    string base = _env_or("XDG_CONFIG_HOME", "")
+    if base == "" {
+        string home = _env_or("HOME", "")
+        if home == "" { base = _tmpdir() } else { base = dirs.join(home, ".config") }
+    }
+    return dirs.join(base, "FoxMusic")
+}
+
+export func store_path(): string {
+    return dirs.join(app_dir(), "settings.json")
+}
+
+// 读配置：文件不存在 / 坏了 / 字段超范围 ⇒ **一律回落默认**（配置坏了不该让应用起不来 ✓）
+export func load(): DlSettings {
+    DlSettings s = new DlSettings()
+    string p = store_path()
+    if not dirs.stat(p).exists { return s }
+    var d = null
+    try {
+        d = jsons.read_file(p)
+    } catch e {
+        return s
+    }
+    if d is Dict[string, any] => m {
+        if m.has("workers") {
+            s.workers = clamp_workers(jsons.get_int(m, "workers", s.workers))
+        }
+        if m.has("lyric") {
+            s.lyric = jsons.get_bool(m, "lyric", s.lyric)
+        }
+        if m.has("limit") {
+            s.limit = clamp_limit(jsons.get_int(m, "limit", s.limit))
+        }
+        // 音源勾选：**键在文件里** ⇒ 就是用户存过（哪怕存的是空数组 = 全不勾 ✓，得照做 ✓）
+        //   ⚠ 2026-10-08 更正：先前这里写着"解码出来的数组是弱类型、`is Array[string]` 过不了 ✗"
+        //     —— **那是误判** ✗ 探针实测它对 JSON 解出来的数组**是成立的** ✓
+        //     （真凶是另一处：那版 save() 里有 `if s.sourcesSet` 守卫，而测试没给标志赋值 ✓）
+        //   这里仍用 `is Array` + 逐元素 `_str(...)`（仓库既有写法，见 bilibili_download 读 `data.durl` ✓），
+        //   理由换成一个**真实**的：能容忍**手改过**的配置文件（元素写成数字也能收成字符串 ✓）
+        if m.has("sources") {
+            var arr = jsons.get_obj(m, "sources")
+            if arr is Array => raw {
+                Array[string] got = []
+                int i = 0
+                while i < raw.len() {
+                    string one = _str(raw[i])
+                    if one != "" { got.add(one) }
+                    i = i + 1
+                }
+                s.sources = got
+            }
+        }
+        if m.has("sourcesSet") { s.sourcesSet = jsons.get_bool(m, "sourcesSet", false) }
+        // ---- ★ 2026-10-11 新增的那几项（缺键 ⇒ 保持结构里的出厂默认 ✓ 老配置文件照常能读 ✓）----
+        if m.has("volume") { s.volume = clamp_volume(jsons.get_int(m, "volume", s.volume)) }
+        if m.has("loop") { s.loop = clamp_loop(jsons.get_int(m, "loop", s.loop)) }
+        if m.has("outdir") { s.outdir = jsons.get_str(m, "outdir", "") }
+        if m.has("fmt") { s.fmt = jsons.get_str(m, "fmt", "") }
+        // ★ 2026-12-18：bangSrc / bangId / bangOnly 随榜单页退役去掉（旧文件里的键不再读 ✓）
+        if m.has("winW") { s.winW = clamp_win_w(jsons.get_int(m, "winW", 0)) }
+        if m.has("winH") { s.winH = clamp_win_h(jsons.get_int(m, "winH", 0)) }
+        if m.has("cachedir") { s.cachedir = jsons.get_str(m, "cachedir", "") }
+        if m.has("nameorder") { s.nameorder = clamp_nameorder(jsons.get_str(m, "nameorder", s.nameorder)) }
+        if m.has("fontscale") { s.fontscale = clamp_fontscale(jsons.get_int(m, "fontscale", s.fontscale)) }
+        if m.has("lyricmode") { s.lyricmode = clamp_lyricmode(jsons.get_str(m, "lyricmode", s.lyricmode)) }
+    }
+    return s
+}
+
+// 写配置（先钳位再落盘 ⇒ 文件里永远不会出现非法值 ✓）
+export func save(DlSettings s): bool {
+    int w = clamp_workers(s.workers)
+    int l = clamp_limit(s.limit)
+    try {
+        dirs.mkdir_p(app_dir())     // 目录从 app_dir() 推导（平台判断只有一份 ✓）
+    } catch e {
+        return false
+    }
+    // 数组直接写在字面量字段上（仓库既有做法：cleaner_whitelist `{version: 1, rules: items}` ✓
+    //   file_manager `{bookmarks: bookmarks}` ✓）
+    //   ⚠ 2026-10-08 更正：先前这里写着"塞进 `Dict[string, any]` 会被丢掉 ✗" —— **那是误判** ✗
+    //     探针实测 `Dict[string, any] d = {}` + `d["sources"] = <数组>` **内存与落盘都正常** ✓
+    //     （当时"丢"的真因是本文件写过的 `if s.sourcesSet` 守卫为假，测试又没给标志赋值 ✓）
+    //   ⚠ `sourcesSet` 一起落盘 ⇒ 读写对称："存过没"不会因为文件里多/少一个键而变味 ✓
+    try {
+        jsons.write_file(store_path(), {version: 1, workers: w, lyric: s.lyric, limit: l,
+                                        sources: s.sources, sourcesSet: s.sourcesSet,
+                                        // ★ 2026-10-11：音量 / 循环 / 输出目录 / 格式过滤 / 窗口尺寸
+                                        //   （★ 2026-12-18：bangSrc / bangId / bangOnly 随榜单页退役去掉 ✓）
+                                        volume: clamp_volume(s.volume), loop: clamp_loop(s.loop),
+                                        outdir: s.outdir, fmt: s.fmt,
+                                        winW: clamp_win_w(s.winW), winH: clamp_win_h(s.winH),
+                                        cachedir: s.cachedir,
+                                        nameorder: clamp_nameorder(s.nameorder),
+                                        fontscale: clamp_fontscale(s.fontscale),
+                                        lyricmode: clamp_lyricmode(s.lyricmode)})
+    } catch e {
+        return false
+    }
+    return true
+}
