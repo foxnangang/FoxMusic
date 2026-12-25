@@ -92,6 +92,8 @@ export struct SearchPage {
     // ===== 本页自己的控件（make_* 之后才有值；字段默认值只能是常量 ⇒ 这里不初始化 ✓）=====
     Edit keywordEdit
     Button btnSearch
+    Button btnStop               // 搜索中可点「停止」，立即收起等待并保留已搜到的结果
+    bool cancelFlag = false
     ComboBox fmtBox
     SpinBox limitSpin
     Table table
@@ -453,6 +455,7 @@ export struct SearchPage {
         if limit < 1 { limit = 20 }
 
         searching = true
+        cancelFlag = false
         searchErr = ""
         searchHidden = 0
         hiddenNoLink = 0
@@ -463,15 +466,36 @@ export struct SearchPage {
         table.set_rows([])
         table.clear_selection()
         btnSearch.set_enabled(false)
+        set_stop_ui(true)
         dlCheckedBtn.set_enabled(false)
         dlSelBtn.set_enabled(false)
         countLbl.set_text("已选 0 / 0 首")
-        stateLbl.set_text("正在搜索「" + keyword + "」（音源：" + strings.join(srcs, "、") + "）…")
+        stateLbl.set_text("正在搜索「" + keyword + "」（音源：" + strings.join(srcs, "、") + "，可点「停止」）…")
         busyPhase = 5
         busyBar.set_value(5.0)
         searchT0 = _int(times.ms())
         searchCh = threads.channel(4096)
         start_phase_a(srcs, keyword, limit)
+        SDL3.markFrameRedraw()
+    }
+
+    // 停止搜索：立即收起等待、保留已搜到的结果；不 close 通道（后台进程还在 try_send，
+    // 向已关通道写会报错 ⇒ 仅把引用置空，让线程自然结束即可 ✓）
+    func stop_search() {
+        if not searching { return }
+        cancelFlag = true
+        searching = false
+        searchPhase = 0
+        searchThreads = []
+        searchParts = []
+        searchRowsA = []
+        searchCh = null
+        set_stop_ui(false)
+        btnSearch.set_enabled(true)
+        dlCheckedBtn.set_enabled(true)
+        busyBar.set_value(0.0)
+        update_count()
+        stateLbl.set_text("已停止搜索，保留已找到的 " + _str(songs.len()) + " 首")
         SDL3.markFrameRedraw()
     }
 
@@ -756,6 +780,7 @@ export struct SearchPage {
 
     // 搜索收尾：行已经拿齐（线程都 join 过了）
     func finish_search(Array[Array[string]] rows) {
+        if cancelFlag { return }
         searchThreads = []
         searchParts = []
         searchRowsA = []
@@ -763,6 +788,8 @@ export struct SearchPage {
         if searchCh is Channel { searchCh.close() }
         searchCh = null
         searching = false
+        cancelFlag = false
+        set_stop_ui(false)
         keptRows = rows
         if allRows.len() == 0 { allRows = rows }
         apply_visibility()
@@ -811,6 +838,7 @@ export struct SearchPage {
     }
 
     func poll_search() {
+        if not searching or cancelFlag { return }
         int found = 0
         if searchCh is Channel {
             var msg = searchCh.try_receive()
@@ -895,7 +923,27 @@ export struct SearchPage {
         btnSearch.set_tip("按勾选的音源搜索")
         btnSearch.on_click(func() { on_search() })
         row1.add(btnSearch, {grow: 0, shrink: 0, basis: 96, align: 3})
+        btnStop = SDL3.createButton({w: 84, h: 36, text: "停止", font_size: 14,
+                                     bg_color: #E9E9EBFF, text_color: #86868BFF,
+                                     hover_color: #FF5E54FF, pressed_color: #D92E24FF})
+        btnStop.set_tip("立即停止等待，保留已经搜到的结果（后台请求会自行结束）")
+        btnStop.on_click(func() { stop_search() })
+        set_stop_ui(false)
+        row1.add(btnStop, {grow: 0, shrink: 0, basis: 84, align: 3})
         return row1
+    }
+
+    func set_stop_ui(bool active) {
+        if active {
+            btnStop.set_bg_color(#FF3B30FF)
+            btnStop.set_text_color(#FFFFFFFF)
+            btnStop.set_enabled(true)
+        } else {
+            btnStop.set_bg_color(#E9E9EBFF)
+            btnStop.set_text_color(#86868BFF)
+            btnStop.set_enabled(false)
+        }
+        SDL3.markFrameRedraw()
     }
 
     // ---- ①.5 搜索选项行：格式 / 每源条数 / 显示未找到直链 / 重试隐藏 ----

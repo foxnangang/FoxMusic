@@ -879,13 +879,11 @@ struct MusicDlApp {
         // ---- 统一 20px 左对齐网格：系统灰底 + 白色圆角卡片（Apple 风格）----
         var root = SDL3.createVBox({pad_x: 20, pad_y: 14, spacing: 10})
 
-        func appleCard(float contentH): Card {
-            return SDL3.createCard({
-                bare: true, auto_h: true, content_h: contentH, content_pad: 12.0,
-                radius: 12.0, bg_color: #FFFFFFFF, hover_color: #FFFFFFFF,
-                pressed_color: #FFFFFFFF, border: true, border_color: #E5E5EAFF,
-                hover_lift: 0.0
-            })
+        // 用带背景的圆角 VBox 直接当卡片：视觉与 Card 一致，但没有 Card 每次鼠标移动
+        // 都 layout()+sync_content()+markFrameMotion() 的开销（右键菜单/悬停更跟手 ✓）
+        func appleCard(float h): VBox {
+            return SDL3.createVBox({h: h, pad_x: 12, pad_y: 12, spacing: 0,
+                                    bg_color: #FFFFFFFF, bg_radius: 12.0})
         }
 
         // ---- 顶部：左对齐标题 + 右侧分段控件 ----
@@ -958,8 +956,8 @@ struct MusicDlApp {
             })
             // ---- 卡片组：全部左对齐、统一 12px 内边距与 36px 控件高度 ----
             // ① 搜索卡片
-            Card cSearch = appleCard(36.0)
-            cSearch.set_content(spg0.make_search_row())
+            VBox cSearch = appleCard(60.0)
+            cSearch.add(spg0.make_search_row(), {grow: 1, shrink: 1, align: 3})
             page0.add(cSearch, {grow: 0, shrink: 0, align: 3})
 
             // ② 音源 / 输出目录 + 搜索选项卡片
@@ -981,26 +979,21 @@ struct MusicDlApp {
             row2.add(dirBtn, {grow: 0, shrink: 0, basis: 88, align: 3})
             optBody.add(row2, {grow: 0, shrink: 0, align: 3})
             optBody.add(spg0.make_options_row(), {grow: 0, shrink: 0, align: 3})
-            Card cOpt = appleCard(64.0)
-            cOpt.set_content(optBody)
+            VBox cOpt = appleCard(88.0)
+            cOpt.add(optBody, {grow: 1, shrink: 1, align: 3})
             page0.add(cOpt, {grow: 0, shrink: 0, align: 3})
 
             // ③ 下载操作 + 结果筛选卡片
             var actBody = SDL3.createVBox({h: 70, pad_x: 0, pad_y: 0, spacing: 4})
             actBody.add(spg0.make_action_row(), {grow: 0, shrink: 0, align: 3})
             actBody.add(spg0.make_filter_row(), {grow: 0, shrink: 0, align: 3})
-            Card cAct = appleCard(70.0)
-            cAct.set_content(actBody)
+            VBox cAct = appleCard(94.0)
+            cAct.add(actBody, {grow: 1, shrink: 1, align: 3})
             page0.add(cAct, {grow: 0, shrink: 0, align: 3})
 
             // ④ 结果表格卡片（弹性占满剩余空间）
-            Card cTable = SDL3.createCard({
-                bare: true, auto_h: false, h: 380.0, content_pad: 12.0,
-                radius: 12.0, bg_color: #FFFFFFFF, hover_color: #FFFFFFFF,
-                pressed_color: #FFFFFFFF, border: true, border_color: #E5E5EAFF,
-                hover_lift: 0.0
-            })
-            cTable.set_content(spg0.make_table())
+            VBox cTable = appleCard(380.0)
+            cTable.add(spg0.make_table(), {grow: 1, shrink: 1, align: 3})
             page0.add(cTable, {grow: 1, shrink: 1, align: 3})
 
             // ---- 忙指示 + 状态行 ----
