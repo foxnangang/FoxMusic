@@ -402,8 +402,6 @@ export struct SearchPage {
             }
         }
         fmtBox.set_selected(want)
-        print("[fmt-debug] its=" + _str(its.len()) + " items=" + strings.join(its, ",") + "
-")
         fmtBox.set_enabled(its.len() > 1)      // 只有一种格式 ⇒ 没得选（禁用更清楚 ✓ 仍可见 ✓）
         on_fmt_changed()
         fmtProg = false
