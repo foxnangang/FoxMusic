@@ -402,6 +402,8 @@ export struct SearchPage {
             }
         }
         fmtBox.set_selected(want)
+        print("[fmt-debug] its=" + _str(its.len()) + " items=" + strings.join(its, ",") + "
+")
         fmtBox.set_enabled(its.len() > 1)      // 只有一种格式 ⇒ 没得选（禁用更清楚 ✓ 仍可见 ✓）
         on_fmt_changed()
         fmtProg = false
@@ -417,8 +419,10 @@ export struct SearchPage {
             fmtPref = want
             notify_dirty()
         }
+        // 搜索中：只记住偏好（进度文案不动），收尾时 apply_visibility 统一生效
+        if searching { return }
         // 格式变了 ⇒ 表格/播放队列跟着只留这一种（与下载同一口径 ✓）
-        if not searching and base_rows().len() > 0 {
+        if base_rows().len() > 0 {
             apply_visibility()
         }
         if want == "" {
@@ -581,6 +585,7 @@ export struct SearchPage {
             shownA = searchRowsA.len()
             songs = searchRowsA              // ★ 先让表格有东西（不等直链/大小 ✓）
             fill_table()
+            refresh_fmt_items()              // ★ 结果一出现就能选格式（不必等整个搜索结束）
             update_count()
             stateLbl.set_text("已搜到 " + _str(songs.len()) + " 首，正在等其余音源…")
             SDL3.markFrameRedraw()
@@ -954,7 +959,8 @@ export struct SearchPage {
         fmtBox = SDL3.createComboBox({
             w: 116, h: 28, font_size: 13, item_h: 26, selected: 0,
             items: ["全部格式"],
-            tip: "只下这种后缀的（搜索完成后按搜到的格式列出）"
+            bg_color: #FFFFFFFF, border_color: #E5E5EAFF, text_color: #1D1D1FFF,
+            tip: "只下这种后缀的（按搜到的格式列出）"
         })
         fmtBox.on_change(func(int idx) { on_fmt_changed() })
         fmtBox.set_enabled(false)
