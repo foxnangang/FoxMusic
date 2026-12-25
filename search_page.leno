@@ -144,6 +144,7 @@ export struct SearchPage {
     int searchPhase = 0                       // 0 = 阶段 A；1 = 阶段 B
     int phaseBT0 = 0                          // 阶段 B 起始时刻（状态行报“已等 Ns”，用户知道没卡死 ✓）
     Array[Array[string]] searchRowsA = []     // 阶段 A 收集到的行（阶段 B 的输入 ✓）
+    Array[Array[string]] searchRowsB = []     // 阶段 B 已探完的行（边探边显示 ✓）
     Array[Array[Array[string]]] searchParts = []  // 阶段 B 各线程的入参（join 失手时退回它 ⇒ 一首都不丢 ✓）
     // ★ 2026-10-18：**边搜边显示** —— 阶段 A 的线程按音源起，谁先回就先 join 谁、先上屏 ✓
     //   为什么要有：原先要等**所有**音源 + 逐首补直链全跑完才 `fill_table` ⇒ 界面上一直空着 ✗
@@ -382,7 +383,13 @@ export struct SearchPage {
         if fmtBox.get_selected() > 0 { keep = fmtBox.get_selected_text() }
         Array[string] its = []
         its.add("全部格式")
-        for sorted to e3 { its.add(e3) }
+        Array[string] baseFmts = ["flac", "mp3", "aac", "m4a", "ogg", "wav", "ape"]
+        for baseFmts to e0 { its.add(e0) }
+        for sorted to e3 {
+            bool known = false
+            for its to k0 { if k0 == e3 { known = true } }
+            if not known { its.add(e3) }
+        }
         fmtBox.set_items(its)                  // 会把越界的 sel 复位成 -1 ✓（那也当"全部" ✓）
         // ⚠ 下面到 `on_fmt_changed()` 为止全是**程序化**设置（不是用户选的）⇒ 用 fmtProg 标上 ✓
         fmtProg = true
@@ -402,7 +409,7 @@ export struct SearchPage {
             }
         }
         fmtBox.set_selected(want)
-        fmtBox.set_enabled(its.len() > 1)      // 只有一种格式 ⇒ 没得选（禁用更清楚 ✓ 仍可见 ✓）
+        fmtBox.set_enabled(true)               // 固定候选始终可选（搜索前/中/后）
         on_fmt_changed()
         fmtProg = false
     }
@@ -429,7 +436,11 @@ export struct SearchPage {
             int n = 0
             Array[Array[string]] all0 = base_rows()
             for all0 to s { if fmt_ok(s) { n = n + 1 } }
-            stateLbl.set_text("格式：只要 " + want + " —— 搜到的 " + _str(all0.len()) + " 首里有 " + _str(n) + " 首")
+            if all0.len() > 0 and n == 0 {
+                stateLbl.set_text("格式：只要 " + want + " —— 当前 " + _str(all0.len()) + " 首里没有该格式，换回「全部格式」即可")
+            } else {
+                stateLbl.set_text("格式：只要 " + want + " —— 搜到的 " + _str(all0.len()) + " 首里有 " + _str(n) + " 首")
+            }
         }
         // 批量按钮的提示也跟着走（用户不用去猜过滤还在不在 ✓）
         string what = if want == "" then "全部格式" else want
@@ -491,13 +502,25 @@ export struct SearchPage {
         searchThreads = []
         searchParts = []
         searchRowsA = []
+        searchRowsB = []
+        searchJoined = []
         searchCh = null
         set_stop_ui(false)
         btnSearch.set_enabled(true)
-        dlCheckedBtn.set_enabled(true)
         busyBar.set_value(0.0)
+        // 保留已显示的整行，并整理成可操作状态（格式可切、筛选可用、计数正确）
+        //   不按"是否已有直链"过滤：停止时大量行还没探测，过滤会把刚搜到的全藏掉
+        if songs.len() > 0 {
+            allRows = songs
+            keptRows = songs
+            searchHidden = 0
+            hiddenNoLink = 0
+            hiddenTrial = 0
+            refresh_fmt_items()
+            apply_visibility()
+        }
         update_count()
-        stateLbl.set_text("已停止搜索，保留已找到的 " + _str(songs.len()) + " 首")
+        stateLbl.set_text("已停止搜索：保留已找到的 " + _str(allRows.len()) + " 首（可直接勾选；部分可能取不到直链）")
         SDL3.markFrameRedraw()
     }
 
@@ -537,10 +560,40 @@ export struct SearchPage {
         searchPhase = 1
         phaseBT0 = _int(times.ms())
         searchThreads = []
+        searchJoined = []
+        searchRowsB = []
         searchParts = eng.slice_rows(searchRowsA, k)   // 轮转切片（切法见 dl_engine.slice_rows ✓）
         stateLbl.set_text("已搜到 " + _str(total) + " 首，正在逐首取无损直链（" + _str(searchParts.len()) + " 路并行）…")
         for searchParts to part {
             searchThreads.add(threads.start(probeWorker, part))
+            searchJoined.add(false)
+        }
+    }
+
+    // 阶段 B 的"边探边显示"：哪一片先跑完就先 join 它，立刻刷新可下载结果 ✓
+    func harvest_b() {
+        if searchPhase != 1 { return }
+        bool changed = false
+        int i = 0
+        while i < searchThreads.len() {
+            if i < searchJoined.len() and searchJoined[i] { i = i + 1; continue }
+            Thread t = searchThreads[i]
+            if t.state() == "running" { i = i + 1; continue }
+            var got = t.join() as Array[Array[string]]
+            if got == null and i < searchParts.len() { got = searchParts[i] }
+            if i < searchJoined.len() { searchJoined[i] = true }
+            if got != null {
+                Array[Array[string]] one = got
+                for one to r { searchRowsB.add(r) }
+                changed = true
+            }
+            i = i + 1
+        }
+        if changed {
+            allRows = searchRowsB
+            keptRows = eng.keep_downloadable(searchRowsB)
+            recount_hidden()
+            apply_visibility()
         }
     }
 
@@ -598,16 +651,19 @@ export struct SearchPage {
             return
         }
         Array[Array[string]] rows = []
+        for searchRowsB to r0 { rows.add(r0) }
         int idx = 0
-        for searchThreads to t {
-            var got = t.join() as Array[Array[string]]
-            if got == null and idx < searchParts.len() {
-                // ★ 线程失手（极罕见）⇒ 退回**它那份入参**（未补直链、但仍是官方结果 ✓ 一首都不丢）
-                got = searchParts[idx]
-            }
-            if got != null {
-                Array[Array[string]] one = got
-                for one to r { rows.add(r) }
+        while idx < searchThreads.len() {
+            if idx < searchJoined.len() and not searchJoined[idx] {
+                var got = searchThreads[idx].join() as Array[Array[string]]
+                if got == null and idx < searchParts.len() {
+                    // ★ 线程失手（极罕见）⇒ 退回**它那份入参**（未补直链、但仍是官方结果 ✓ 一首都不丢）
+                    got = searchParts[idx]
+                }
+                if got != null {
+                    Array[Array[string]] one = got
+                    for one to r { rows.add(r) }
+                }
             }
             idx = idx + 1
         }
@@ -787,6 +843,8 @@ export struct SearchPage {
         searchThreads = []
         searchParts = []
         searchRowsA = []
+        searchRowsB = []
+        searchJoined = []
         searchPhase = 0
         if searchCh is Channel { searchCh.close() }
         searchCh = null
@@ -799,7 +857,9 @@ export struct SearchPage {
         refresh_fmt_items()        // ★ 下拉框选项 = 搜到的那些格式（全部/flac/mp3/aac… ✓）
         btnSearch.set_enabled(true)
         busyBar.set_value(100.0)
-        if rows.len() == 0 {
+        if rows.len() == 0 and fmt_want() != "" and base_rows().len() > 0 {
+            stateLbl.set_text("搜索完成：共 " + _str(base_rows().len()) + " 首，但没有 " + fmt_want() + " 格式 —— 把「格式」换回「全部格式」即可")
+        } eif rows.len() == 0 {
             // ★ 有错就报错：worker 抛异常时如果只说"没搜到结果"，用户根本无从下手
             //   （"青衣"那次就是这么被误判成"搜不到"的 ✓）
             if searchErr != "" {
@@ -818,7 +878,11 @@ export struct SearchPage {
                 hid = "；另 " + _str(searchHidden) + " 首已隐藏（无直链 " + _str(hiddenNoLink)
                       + " / 试听片段 " + _str(hiddenTrial) + "）"
             }
-            stateLbl.set_text("搜索完成：" + _str(rows.len()) + " 首（默认不勾选）" + hid)
+            string fnote = ""
+            if fmt_want() != "" {
+                fnote = "；当前按格式 " + fmt_want() + " 显示 " + _str(songs.len()) + " 首"
+            }
+            stateLbl.set_text("搜索完成：" + _str(rows.len()) + " 首（默认不勾选）" + hid + fnote)
         }
         // ★ 搜索自检收尾（`DSEARCH` ✓）：打印与"要不要接着跑/退出"都归**宿主**（那些是它的全局量 ✓）
         if searchDone != null { searchDone(rows.len(), searchHidden, _int(times.ms()) - searchT0) }
@@ -863,15 +927,14 @@ export struct SearchPage {
         }
         if not searching { return }
         // ★ 2026-10-18：阶段 A 每个来源一回来就先上屏（**边搜边显示** ✓ 见 harvest_a）
-        if searchPhase == 0 { harvest_a() }
+        if searchPhase == 0 { harvest_a() } else { harvest_b() }
         // 线程还活着 ⇒ 继续等（worker 结束 + 通道排空后再推进，避免丢最后几条消息）
         if search_running() {
-            // ★ 2026-10-20：阶段 B 报"已等 Ns" —— 第三方接口慢时用户能看出**还在动**，
-            //   而不是"卡死了"（每片另有 25s 预算，见 dl_engine.probe_rows_budget ✓）
+            // ★ 阶段 B 报进度：已确认多少可下载 + 已等 Ns —— 用户能看出**还在动**，可随时点「停止」
             if searchPhase == 1 {
                 int el = (_int(times.ms()) - phaseBT0) / 1000
-                stateLbl.set_text("已搜到 " + _str(searchRowsA.len()) + " 首，正在逐首取无损直链（"
-                                  + _str(searchThreads.len()) + " 路并行，已等 " + _str(el) + "s）…")
+                stateLbl.set_text("已确认 " + _str(keptRows.len()) + " 首可下载（共探到 " + _str(searchRowsB.len())
+                                  + " 首），正在补全其余直链（" + _str(searchThreads.len()) + " 路并行，已等 " + _str(el) + "s，可点「停止」）…")
             }
             return
         }
@@ -896,7 +959,9 @@ export struct SearchPage {
         }
         string extra = ""
         string want = fmt_want()
-        if want != "" { extra = "｜只要 " + want + "：符合 " + _str(match) + " 首" }
+        if want != "" {
+            extra = if checked.len() > 0 then "｜只要 " + want + "：符合 " + _str(match) + " 首" else "｜只要 " + want
+        }
         string fnote = if filter_want() != "" then "（已筛选，原 " + _str(songs.len()) + " 首）" else ""
         countLbl.set_text("已选 " + _str(checked.len()) + " / " + _str(table.row_count()) + " 首" + fnote + " · 合计约 " + strings.fmt_size(totalbytes) + extra)
         // ★ 2026-10-10 改（用户口径）：**不再按"勾了几首"灰着** —— 没勾 / 全被格式滤掉也让它可点，
@@ -954,14 +1019,28 @@ export struct SearchPage {
         var opt = SDL3.createHBox({h: 30, pad_x: 0, pad_y: 0, spacing: 10})
         opt.add(SDL3.createLabel({text: "格式", font_size: 13}), {grow: 0, shrink: 0, align: 1})
         // 选项按搜到的内容生成；只作用于批量下载，单曲右键与双击播放不拦 ✓
+        // 固定常用格式：搜索之前就能先选好（搜到后自动按它过滤；没搜到该格式会明确提示）
+        Array[string] fixedFmts = ["全部格式", "flac", "mp3", "aac", "m4a", "ogg", "wav"]
+        int fsel = 0
+        if wantFmt != "" {
+            string wf = strings.to_lower(wantFmt)
+            int fi = 0
+            while fi < fixedFmts.len() {
+                if strings.to_lower(fixedFmts[fi]) == wf { fsel = fi }
+                fi = fi + 1
+            }
+            if fsel == 0 {
+                fixedFmts.add(wf)
+                fsel = fixedFmts.len() - 1
+            }
+        }
         fmtBox = SDL3.createComboBox({
-            w: 116, h: 28, font_size: 13, item_h: 26, selected: 0,
-            items: ["全部格式"],
+            w: 116, h: 28, font_size: 13, item_h: 26, selected: fsel,
+            items: fixedFmts,
             bg_color: #FFFFFFFF, border_color: #E5E5EAFF, text_color: #1D1D1FFF,
-            tip: "只下这种后缀的（按搜到的格式列出）"
+            tip: "选择要显示 / 下载的音乐格式（搜索前就能选；没搜到该格式会提示换回「全部格式」）"
         })
         fmtBox.on_change(func(int idx) { on_fmt_changed() })
-        fmtBox.set_enabled(false)
         opt.add(fmtBox, {grow: 0, shrink: 0, basis: 116, align: 3})
         opt.add(SDL3.createLabel({text: "每源条数", font_size: 13}), {grow: 0, shrink: 0, align: 1})
         limitSpin = SDL3.createSpinBox({w: 84, h: 28, min: dlset.LIMIT_MIN, max: dlset.LIMIT_MAX, step: 5, value: wantLimit, int_mode: true, font_size: 13})
