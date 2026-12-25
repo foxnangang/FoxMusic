@@ -66,9 +66,9 @@ import "./player.leno" as pl                 // 只为了 strip_ext（删歌时�
 import "./dl_history.leno" as hist           // 下载历史（`DDL` 自检要读它的访问器 ✓；窗口那边也用它 ✓）
 import "./search_page.leno" as spg           // 搜索页（★ 2026-10-11 从本文件拧出 ✓ 同理，别名避开字段名 `page`）
 import "./dl_flow.leno" as dlf               // 下载编排 + 边下边播（★ 2026-10-11 从本文件拧出 ✓）
-import "./fox_theme.leno" as fth             // FoxMusic 浅色主题（米白 + 墨绿 + 鎏金）
+import "./fox_theme.leno" as fth             // FoxMusic 浅色主题（Apple 风格：系统灰 + 白卡片 + Apple 蓝）
 
-use SDL3.(Event, Renderer, Window, TitleBar, Label, Button, CheckBox, Table, ProgressBar, HBox, VBox, Edit, SpinBox, Separator, Scancode, ComboBox, ImageView, Card)
+use SDL3.(Event, Renderer, Window, TitleBar, Label, Button, CheckBox, Table, ProgressBar, HBox, VBox, Edit, SpinBox, Separator, Scancode, ComboBox, ImageView)
 use dlw.DlWindow
 use pb.PlayerBar
 use dlset.DlSettings
@@ -855,6 +855,7 @@ struct MusicDlApp {
             //   ⚠ 各键都是**框架现成的入口**（见 sdl_titlebar 的 _opts_keys ✓）
             bg_color: #F5F5F7FF,
             text_color: #1D1D1FFF,          // Apple 近黑主文字
+            //   ⚠ `icon_color` 只管矢量图标；图片图标按原色画 ✓
             icon_color: #6E6E73FF,          // 系统灰矢量图标
             sep_color: #E5E5EAFF,           // 发丝分隔线
             hover_color: #E5E5EAFF,
@@ -876,47 +877,14 @@ struct MusicDlApp {
         win.add(titleBar)
         float titleH = titleBar.get_h()
 
-        // ---- 统一 20px 左对齐网格：系统灰底 + 白色圆角卡片（Apple 风格）----
-        var root = SDL3.createVBox({pad_x: 20, pad_y: 14, spacing: 10})
+        var root = SDL3.createVBox({pad_x: 12, pad_y: 10, spacing: 8})
 
-        // 用带背景的圆角 VBox 直接当卡片：视觉与 Card 一致，但没有 Card 每次鼠标移动
-        // 都 layout()+sync_content()+markFrameMotion() 的开销（右键菜单/悬停更跟手 ✓）
-        func appleCard(float h): VBox {
-            return SDL3.createVBox({h: h, pad_x: 12, pad_y: 12, spacing: 0,
-                                    bg_color: #FFFFFFFF, bg_radius: 12.0})
-        }
-
-        // ---- 顶部：左对齐标题 + 右侧分段控件 ----
-        var header = SDL3.createHBox({h: 44, pad_x: 0, pad_y: 0, spacing: 12})
-        var brand = SDL3.createVBox({h: 44, pad_x: 0, pad_y: 0, spacing: 0})
-        brand.add(SDL3.createLabel({text: "FoxMusic", font_size: 22, text_color: #1D1D1FFF}),
-                  {grow: 0, shrink: 0, align: 3})
-        brand.add(SDL3.createLabel({text: "多音源搜索 · 无损下载 · 边下边播", font_size: 11, text_color: #86868BFF}),
-                  {grow: 0, shrink: 0, align: 3})
-        header.add(brand, {grow: 1, shrink: 1, align: 3})
-        var seg = SDL3.createHBox({h: 30, pad_x: 0, pad_y: 0, spacing: 2})
-        seg.add(SDL3.createButton({w: 84, h: 30, text: "搜索", type: "primary", font_size: 13,
-                                   bg_color: #007AFFFF, hover_color: #3395FFFF, pressed_color: #0066D6FF}),
-                {grow: 0, shrink: 0, basis: 84, align: 3})
-        var tabDl = SDL3.createButton({w: 92, h: 30, text: "下载管理", font_size: 13,
-                                       bg_color: #E9E9EBFF, text_color: #1D1D1FFF,
-                                       hover_color: #DCDCE0FF, pressed_color: #CFCFD4FF})
-        tabDl.on_click(func() { onDownloadAction() })
-        seg.add(tabDl, {grow: 0, shrink: 0, basis: 92, align: 3})
-        var tabSet = SDL3.createButton({w: 72, h: 30, text: "设置", font_size: 13,
-                                        bg_color: #E9E9EBFF, text_color: #1D1D1FFF,
-                                        hover_color: #DCDCE0FF, pressed_color: #CFCFD4FF})
-        tabSet.on_click(func() { onSettings() })
-        seg.add(tabSet, {grow: 0, shrink: 0, basis: 72, align: 3})
-        header.add(seg, {grow: 0, shrink: 0, align: 3})
-        root.add(header, {grow: 0, shrink: 0, align: 3})
-
-        // ---- 搜索页：整页在 search_page.leno ✓ 这里只"建页 + 套初值 + 摆各行一表 + 接线" ----
+        // ---- 搜索页：整页在 search_page.leno ✓ 这里只"建页 + 套初值 + 摆四行一表 + 接线" ----
         //   ★ 2026-12-18：榜单页退役后**搜索页直接铺满内容区**（不再有侧栏按钮与 TabControl）
         //     （窗口缩放时页里跟着重排 ✓ 不用一行绝对坐标；做法照数据看板 dashboard.leno ✓）
         //   ⚠ `spacing` 别给 0：三行控件行的高（34/30/32）里控件自己就占了 32/30/32 ⇒ 行间只剩
         //     2~4px、"操作行 → 表格"更是**只有 1px**（实测 ✓ 表格像贴在按钮上 ✗）⇒ 统一给 6 ✓
-        var page0 = SDL3.createVBox({pad_x: 0, pad_y: 0, spacing: 8})
+        var page0 = SDL3.createVBox({pad_x: 0, pad_y: 0, spacing: 6})
         //   `lyricBox`（"同时下载歌词"）由**本文件**建：它是"要记住的设置项"那一族 ✓ 且搜索页要把它
         //     摆进操作行 ⇒ **必须赶在建页之前**建好（当参数交过去 ✓）
         lyricBox = SDL3.createCheckBox({text: "同时下载歌词", checked: cfg.lyric, font_size: 13})
@@ -954,50 +922,32 @@ struct MusicDlApp {
                     }
                 }
             })
-            // ---- 卡片组：全部左对齐、统一 12px 内边距与 36px 控件高度 ----
-            // ① 搜索卡片
-            VBox cSearch = appleCard(60.0)
-            cSearch.add(spg0.make_search_row(), {grow: 1, shrink: 1, align: 3})
-            page0.add(cSearch, {grow: 0, shrink: 0, align: 3})
-
-            // ② 音源 / 输出目录 + 搜索选项卡片
-            var optBody = SDL3.createVBox({h: 64, pad_x: 0, pad_y: 0, spacing: 4})
+            // ---- 摆"四行一表"（顺序与拆分前**逐行一致** ✓）----
+            page0.add(spg0.make_search_row(), {grow: 0, shrink: 0, align: 3})
+            //   ⚠ 源行是**交叉**的：本页的复选框在前、宿主的"输出目录 + 选择目录"在后 ✓
+            //     （所以页只把复选框"追加"进这一行 ⇒ 视觉与拆分前一模一样 ✓）
             var row2 = SDL3.createHBox({h: 30, pad_x: 0, pad_y: 0, spacing: 10})
-            row2.add(SDL3.createLabel({text: "音源", font_size: 13, text_color: #6E6E73FF}),
-                     {grow: 0, shrink: 0, align: 1})
+            row2.add(SDL3.createLabel({text: "音源：", font_size: 13}), {grow: 0, shrink: 0, align: 1})
             spg0.build_sources_into(row2)
+            // ★ 弹性空隙放在这里 ⇒「输出目录 + 路径 + 选择目录」整组被推到**行右侧**、
+            //   贴着"选择目录"按钮（原来空隙在路径标签上，把它顶到了复选框旁边 ✗）
             row2.add(SDL3.createLabel({text: ""}), {grow: 1, shrink: 0, align: 1})
-            row2.add(SDL3.createLabel({text: "输出目录", font_size: 13, text_color: #6E6E73FF}),
-                     {grow: 0, shrink: 0, align: 1})
+            row2.add(SDL3.createLabel({text: "输出目录：", font_size: 13}), {grow: 0, shrink: 0, align: 1})
             dirLbl = SDL3.createLabel({text: outdir, font_size: 12, truncate: 1, max_w: 320.0})
             dirLbl.set_tip(outdir)
+            // grow:0（不再抢剩余空间） + shrink:1（窗口变窄时由它让位 ⇒ 配合 max_w 走省略号）
             row2.add(dirLbl, {grow: 0, shrink: 1, align: 1})
-            dirBtn = SDL3.createButton({w: 88, h: 28, text: "选择目录", font_size: 13,
-                                        bg_color: #F5F5F7FF, text_color: #1D1D1FFF,
-                                        hover_color: #E8F0FEFF, pressed_color: #D2E3FCFF})
+            dirBtn = SDL3.createButton({w: 88, h: 28, text: "选择目录", font_size: 13})
             dirBtn.on_click(func() { onPickDir() })
             row2.add(dirBtn, {grow: 0, shrink: 0, basis: 88, align: 3})
-            optBody.add(row2, {grow: 0, shrink: 0, align: 3})
-            optBody.add(spg0.make_options_row(), {grow: 0, shrink: 0, align: 3})
-            VBox cOpt = appleCard(88.0)
-            cOpt.add(optBody, {grow: 1, shrink: 1, align: 3})
-            page0.add(cOpt, {grow: 0, shrink: 0, align: 3})
-
-            // ③ 下载操作 + 结果筛选卡片
-            var actBody = SDL3.createVBox({h: 70, pad_x: 0, pad_y: 0, spacing: 4})
-            actBody.add(spg0.make_action_row(), {grow: 0, shrink: 0, align: 3})
-            actBody.add(spg0.make_filter_row(), {grow: 0, shrink: 0, align: 3})
-            VBox cAct = appleCard(94.0)
-            cAct.add(actBody, {grow: 1, shrink: 1, align: 3})
-            page0.add(cAct, {grow: 0, shrink: 0, align: 3})
-
-            // ④ 结果表格卡片（弹性占满剩余空间）
-            VBox cTable = appleCard(380.0)
-            cTable.add(spg0.make_table(), {grow: 1, shrink: 1, align: 3})
-            page0.add(cTable, {grow: 1, shrink: 1, align: 3})
-
-            // ---- 忙指示 + 状态行 ----
+            page0.add(row2, {grow: 0, shrink: 0, align: 3})
+            page0.add(spg0.make_action_row(), {grow: 0, shrink: 0, align: 3})
+            // ★ 2026-12-02：筛选行（歌名 / 歌手 / 专辑）—— 在操作行与表格之间，紧跟结果表 ✓
+            page0.add(spg0.make_filter_row(), {grow: 0, shrink: 0, align: 3})
+            page0.add(spg0.make_table(), {grow: 1, shrink: 1, align: 3})
+            // ---- 忙指示（属搜索页 ⇒ 挂 page0 ✓ 本体见上面（**建页之前**就建好了 ✓））----
             page0.add(busyBar, {grow: 0, shrink: 0, align: 3})
+            // ---- 状态行（页内那条 ✓ 本文件拿它的引用写别的信息 ⇒ 见 status_label ✓）----
             stateLbl = spg0.status_label()
             page0.add(spg0.make_status_row(), {grow: 0, shrink: 0, align: 3})
         }

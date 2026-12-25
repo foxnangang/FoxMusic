@@ -973,31 +973,82 @@ export struct SearchPage {
     }
 
     // ==================== 页内四行一表（由宿主按原顺序摆进 page0 ✓）====================
-    // ---- ① 搜索行：统一左对齐（音符图标 + 搜索框 + Apple 蓝搜索按钮）----
+    // ---- ① 搜索行：图标 + 关键词 + 搜索按钮 + 格式 + 每源条数 ----
     func make_search_row(): HBox {
-        var row1 = SDL3.createHBox({h: 36, pad_x: 0, pad_y: 0, spacing: 10})
-        var logo = SDL3.createImageView({w: 24, h: 24, image_path: rowIcon})
-        logo.set_tip("FoxMusic：搜歌 -> 勾选 -> 下载")
-        row1.add(logo, {grow: 0, shrink: 0, basis: 24, align: 1})
+        var row1 = SDL3.createHBox({h: 34, pad_x: 0, pad_y: 0, spacing: 8})
+        // ★ 搜索框左边的小音符（2026-10-08 ✓）：`images\music.png`
+        //   它是**彩色**图（绿色音符 + 透明底 ✓）⇒ 不用 tint ✓；不给 `image_mode` ⇒ 走默认
+        //   `MODE_ASPECT_FIT`（保持比例、完整显示 ✓）—— 给了 1（拉伸）就会被拉变形 ✗
+        var logo = SDL3.createImageView({w: 26, h: 26, image_path: rowIcon})
+        logo.set_tip("音乐下载器：搜歌 -> 勾选 -> 下载（下载目录可在下面改）")
+        row1.add(logo, {grow: 0, shrink: 0, basis: 26, align: 1})
         keywordEdit = SDL3.createEdit({
-            text: "", w: 480, h: 36, font_size: 14,
-            bg_color: #F5F5F7FF, border: true, border_color: #E5E5EAFF,
-            placeholder: "搜索歌名、歌手或专辑"
+            text: "", w: 380, h: 32, font_size: 14,
+            placeholder: "输入歌名 / 歌手，回车或点「搜索」（如：周杰伦 晴天）"
         })
         keywordEdit.on_enter(func() { on_search() })
         row1.add(keywordEdit, {grow: 1, shrink: 1, align: 3})
-        btnSearch = SDL3.createButton({w: 96, h: 36, text: "搜索", type: "primary", font_size: 14,
-                                       bg_color: #007AFFFF, hover_color: #3395FFFF, pressed_color: #0066D6FF})
-        btnSearch.set_tip("按勾选的音源搜索")
+        btnSearch = SDL3.createButton({w: 90, h: 32, text: "搜索", type: "primary", font_size: 14})
+        btnSearch.set_tip("按勾选的音源搜索（当前只有酷我可用）")
         btnSearch.on_click(func() { on_search() })
-        row1.add(btnSearch, {grow: 0, shrink: 0, basis: 96, align: 3})
-        btnStop = SDL3.createButton({w: 84, h: 36, text: "停止", font_size: 14,
+        row1.add(btnSearch, {grow: 0, shrink: 0, basis: 90, align: 3})
+        btnStop = SDL3.createButton({w: 70, h: 32, text: "停止", font_size: 13,
                                      bg_color: #E9E9EBFF, text_color: #86868BFF,
                                      hover_color: #FF5E54FF, pressed_color: #D92E24FF})
         btnStop.set_tip("立即停止等待，保留已经搜到的结果（后台请求会自行结束）")
         btnStop.on_click(func() { stop_search() })
         set_stop_ui(false)
-        row1.add(btnStop, {grow: 0, shrink: 0, basis: 84, align: 3})
+        row1.add(btnStop, {grow: 0, shrink: 0, basis: 70, align: 3})
+        // ★ 格式下拉框（2026-10-08 ✓）——一次搜回来常混着 flac / mp3 / aac，只想下某种后缀时
+        //   不用一行行取消勾选 ✓
+        //   · 选项**按搜到的内容生成**（`refresh_fmt_items` ✓ 搜完才填 ✓）
+        //   · 只作用于**批量下载**（「下载勾选」「下载选中行」✓）；右键「下载这一首」
+        //     是**显式点名单曲** ⇒ 不拦 ✓（拦了就像"点了没反应" ✗）
+        //   · 双击（= 播放 ✓）不碰下载 ⇒ 与这里无关 ✓
+        row1.add(SDL3.createLabel({text: "格式", font_size: 13}), {grow: 0, shrink: 0, align: 1})
+        // 固定常用格式：搜索之前就能先选好（搜到后自动按它过滤；没搜到会明确提示）
+        Array[string] fixedFmts = ["全部格式", "flac", "mp3", "aac", "m4a", "ogg", "wav"]
+        int fsel = 0
+        if wantFmt != "" {
+            string wf = strings.to_lower(wantFmt)
+            int fi0 = 0
+            while fi0 < fixedFmts.len() {
+                if strings.to_lower(fixedFmts[fi0]) == wf { fsel = fi0 }
+                fi0 = fi0 + 1
+            }
+            if fsel == 0 {
+                fixedFmts.add(wf)
+                fsel = fixedFmts.len() - 1
+            }
+        }
+        fmtBox = SDL3.createComboBox({
+            w: 120, h: 32, font_size: 13, item_h: 26, selected: fsel,
+            items: fixedFmts,
+            bg_color: #FFFFFFFF, border_color: #E5E5EAFF, text_color: #1D1D1FFF,
+            tip: "选择要显示 / 下载的音乐格式（搜索前就能选）"
+        })
+        fmtBox.on_change(func(int idx) { on_fmt_changed() })
+        row1.add(fmtBox, {grow: 0, shrink: 0, basis: 120, align: 3})
+        // ★ 2026-10-20（用户要求）：能查看“被隐藏的、没找到直链”的歌 ✓
+        showHiddenBox = SDL3.createCheckBox({
+            text: "显示未找到直链", checked: false, font_size: 12,
+            tip: "勾上后把没拿到完整直链 / 只有试听片段的歌也列出来（下载多半会失败，仅供参考）"
+        })
+        showHiddenBox.on_change(func(bool v) { on_show_hidden(v) })
+        row1.add(showHiddenBox, {grow: 0, shrink: 0, align: 1})
+        // ★ 2026-10-22：被隐藏的歌再探一遍（第三方接口偶发失败时很有用 ✓）
+        retryHiddenBtn = SDL3.createButton({w: 84, h: 26, text: "重试隐藏", type: "dark", font_size: 12})
+        retryHiddenBtn.set_tip("把没直链 / 只有试听片段的歌再取一次直链")
+        retryHiddenBtn.on_click(func() { start_retry_hidden() })
+        retryHiddenBtn.set_enabled(false)
+        row1.add(retryHiddenBtn, {grow: 0, shrink: 0, basis: 84, align: 3})
+        row1.add(SDL3.createLabel({text: "每源条数", font_size: 13}), {grow: 0, shrink: 0, align: 1})
+        // ★ 条数记忆（2026-10-08 ✓）：初值取设置里的（读盘时已钳到 LIMIT_MIN..LIMIT_MAX ✓）；
+        //   范围也直接引 dl_settings 的常量 ⇒ 控件与钳位**只有一处口径**（不会对不上 ✗）
+        limitSpin = SDL3.createSpinBox({w: 86, h: 32, min: dlset.LIMIT_MIN, max: dlset.LIMIT_MAX, step: 5, value: wantLimit, int_mode: true, font_size: 13})
+        limitSpin.set_tip("每个音源最多取多少条（酷我接口的 rn 参数；改了会记住）")
+        limitSpin.on_change(func(float v) { notify_dirty() })     // ★ 改了记下来（攒批落盘 ✓）
+        row1.add(limitSpin, {grow: 0, shrink: 0, basis: 86, align: 3})
         return row1
     }
 
@@ -1012,56 +1063,6 @@ export struct SearchPage {
             btnStop.set_enabled(false)
         }
         SDL3.markFrameRedraw()
-    }
-
-    // ---- ①.5 搜索选项行：格式 / 每源条数 / 显示未找到直链 / 重试隐藏 ----
-    func make_options_row(): HBox {
-        var opt = SDL3.createHBox({h: 30, pad_x: 0, pad_y: 0, spacing: 10})
-        opt.add(SDL3.createLabel({text: "格式", font_size: 13}), {grow: 0, shrink: 0, align: 1})
-        // 选项按搜到的内容生成；只作用于批量下载，单曲右键与双击播放不拦 ✓
-        // 固定常用格式：搜索之前就能先选好（搜到后自动按它过滤；没搜到该格式会明确提示）
-        Array[string] fixedFmts = ["全部格式", "flac", "mp3", "aac", "m4a", "ogg", "wav"]
-        int fsel = 0
-        if wantFmt != "" {
-            string wf = strings.to_lower(wantFmt)
-            int fi = 0
-            while fi < fixedFmts.len() {
-                if strings.to_lower(fixedFmts[fi]) == wf { fsel = fi }
-                fi = fi + 1
-            }
-            if fsel == 0 {
-                fixedFmts.add(wf)
-                fsel = fixedFmts.len() - 1
-            }
-        }
-        fmtBox = SDL3.createComboBox({
-            w: 116, h: 28, font_size: 13, item_h: 26, selected: fsel,
-            items: fixedFmts,
-            bg_color: #FFFFFFFF, border_color: #E5E5EAFF, text_color: #1D1D1FFF,
-            tip: "选择要显示 / 下载的音乐格式（搜索前就能选；没搜到该格式会提示换回「全部格式」）"
-        })
-        fmtBox.on_change(func(int idx) { on_fmt_changed() })
-        opt.add(fmtBox, {grow: 0, shrink: 0, basis: 116, align: 3})
-        opt.add(SDL3.createLabel({text: "每源条数", font_size: 13}), {grow: 0, shrink: 0, align: 1})
-        limitSpin = SDL3.createSpinBox({w: 84, h: 28, min: dlset.LIMIT_MIN, max: dlset.LIMIT_MAX, step: 5, value: wantLimit, int_mode: true, font_size: 13})
-        limitSpin.set_tip("每个音源最多取多少条（改了会记住）")
-        limitSpin.on_change(func(float v) { notify_dirty() })
-        opt.add(limitSpin, {grow: 0, shrink: 0, basis: 84, align: 3})
-        opt.add(SDL3.createLabel({text: ""}), {grow: 1, shrink: 0, align: 1})
-        showHiddenBox = SDL3.createCheckBox({
-            text: "显示未找到直链", checked: false, font_size: 12,
-            tip: "勾上后把没拿到完整直链 / 只有试听片段的歌也列出来"
-        })
-        showHiddenBox.on_change(func(bool v) { on_show_hidden(v) })
-        opt.add(showHiddenBox, {grow: 0, shrink: 0, align: 1})
-        retryHiddenBtn = SDL3.createButton({w: 84, h: 28, text: "重试隐藏", font_size: 12,
-                                            bg_color: #F5F5F7FF, text_color: #1D1D1FFF,
-                                            hover_color: #E8F0FEFF, pressed_color: #D2E3FCFF})
-        retryHiddenBtn.set_tip("把没直链 / 只有试听片段的歌再取一次直链")
-        retryHiddenBtn.on_click(func() { start_retry_hidden() })
-        retryHiddenBtn.set_enabled(false)
-        opt.add(retryHiddenBtn, {grow: 0, shrink: 0, basis: 84, align: 3})
-        return opt
     }
 
     // ---- ② 音源勾选框：**追加到宿主给的那一行**里（那一行还装着宿主的"输出目录 + 选择目录" ✓
@@ -1099,17 +1100,14 @@ export struct SearchPage {
 
     // ---- ③ 操作行：下载勾选 / 下载选中行 / 歌词开关 / 分组（全选·全不选）/ 已选统计 ----
     func make_action_row(): HBox {
-        var row3 = SDL3.createHBox({h: 34, pad_x: 0, pad_y: 0, spacing: 8})
-        dlCheckedBtn = SDL3.createButton({w: 128, h: 34, text: "下载勾选", type: "success", font_size: 13,
-                                          bg_color: #007AFFFF, hover_color: #3395FFFF, pressed_color: #0066D6FF})
+        var row3 = SDL3.createHBox({h: 32, pad_x: 0, pad_y: 0, spacing: 8})
+        dlCheckedBtn = SDL3.createButton({w: 140, h: 30, text: "下载勾选", type: "success", font_size: 13})
         dlCheckedBtn.set_tip("下载列表里勾选的歌曲（默认不勾选，挑几首再下）；一首都没勾也能点 —— 会打开（空的）下载窗口，可看「历史」")
         dlCheckedBtn.on_click(func() { if dlChecked != null { dlChecked() } })
         // ★ 2026-10-10（用户口径）：开局就**可点**（不必等搜索结果）—— 空任务照样把窗口开出来 ✓
         dlCheckedBtn.set_enabled(true)
         row3.add(dlCheckedBtn, {grow: 0, shrink: 0, basis: 140, align: 3})
-        dlSelBtn = SDL3.createButton({w: 120, h: 34, text: "下载选中行", font_size: 13,
-                                      bg_color: #F5F5F7FF, text_color: #1D1D1FFF,
-                                      hover_color: #E8F0FEFF, pressed_color: #D2E3FCFF})
+        dlSelBtn = SDL3.createButton({w: 120, h: 30, text: "下载选中行", font_size: 13})
         dlSelBtn.set_tip("下载表格里当前选中的行（Ctrl/Shift 可多选）")
         dlSelBtn.on_click(func() { if dlSelected != null { dlSelected() } })
         dlSelBtn.set_enabled(false)
@@ -1132,14 +1130,10 @@ export struct SearchPage {
         //     把它后面的「已选 N / M 首」顶到**行中间**（左侧本该 8px，实测 148px ✗）
         //     （176 = padX14 + 全选70 + spacing8 + 全不选70 + padX14 ✓）
         var selGroup = SDL3.createHBox({w: 176, h: 32, pad_x: 14, pad_y: 0, spacing: 8})
-        selAllBtn = SDL3.createButton({w: 70, h: 32, text: "全选", font_size: 13,
-                                       bg_color: #F5F5F7FF, text_color: #1D1D1FFF,
-                                       hover_color: #E8F0FEFF, pressed_color: #D2E3FCFF})
+        selAllBtn = SDL3.createButton({w: 70, h: 30, text: "全选", font_size: 13})
         selAllBtn.on_click(func() { table.check_all(); update_count(); SDL3.markFrameRedraw() })
         selGroup.add(selAllBtn, {grow: 0, shrink: 0, basis: 70, align: 3})
-        selNoneBtn = SDL3.createButton({w: 70, h: 32, text: "全不选", font_size: 13,
-                                        bg_color: #F5F5F7FF, text_color: #1D1D1FFF,
-                                        hover_color: #E8F0FEFF, pressed_color: #D2E3FCFF})
+        selNoneBtn = SDL3.createButton({w: 70, h: 30, text: "全不选", font_size: 13})
         selNoneBtn.on_click(func() { table.uncheck_all(); update_count(); SDL3.markFrameRedraw() })
         selGroup.add(selNoneBtn, {grow: 0, shrink: 0, basis: 70, align: 3})
         row3.add(selGroup, {grow: 0, shrink: 0, align: 3})
@@ -1157,18 +1151,16 @@ export struct SearchPage {
     //   只看**显示**：输入即过滤；空格分隔多词是 AND；支持 `歌手:xxx` / `专辑:xxx` / `歌名:xxx`
     //   ⚠ 改变筛选**保留已勾选**（按 songs 下标记住再勾回去）——否则打一个字勾选就全清，很难用 ✗
     func make_filter_row(): HBox {
-        var row = SDL3.createHBox({h: 32, pad_x: 0, pad_y: 0, spacing: 8})
-        row.add(SDL3.createLabel({text: "筛选", font_size: 13, text_color: #6E6E73FF}), {grow: 0, shrink: 0, align: 1})
-        filterEdit = SDL3.createEdit({w: 320, h: 32, font_size: 13,
-            placeholder: "在结果中筛选歌名 / 歌手 / 专辑…",
+        var row = SDL3.createHBox({h: 30, pad_x: 0, pad_y: 0, spacing: 8})
+        row.add(SDL3.createLabel({text: "筛选", font_size: 13}), {grow: 0, shrink: 0, align: 1})
+        filterEdit = SDL3.createEdit({w: 320, h: 28, font_size: 12,
+            placeholder: "输入歌名 / 歌手 / 专辑…",
             bg_color: #F5F5F7FF, border: true, border_color: #E5E5EAFF,
             tip: "按歌名 / 歌手 / 专辑过滤；空格分隔多个词（都要命中）；可写 歌手:周杰伦、专辑:xxx、歌名:xxx"})
         filterReady = true
         filterEdit.on_change(func() { refill_keep_checks() })
         row.add(filterEdit, {grow: 1, shrink: 1, align: 3})
-        Button clr = SDL3.createButton({w: 72, h: 32, text: "清除筛选", font_size: 12,
-                                        bg_color: #F5F5F7FF, text_color: #1D1D1FFF,
-                                        hover_color: #E8F0FEFF, pressed_color: #D2E3FCFF})
+        Button clr = SDL3.createButton({w: 72, h: 28, text: "清除筛选", type: "dark", font_size: 12})
         clr.on_click(func() {
             filterEdit.set_text("")
             refill_keep_checks()
@@ -1210,7 +1202,7 @@ export struct SearchPage {
             //     的（侧栏 80 那会儿也超 30）⇒ 表现是**最右边「来源」被裁掉半截** ✗（加宽侧栏后更明显）
             //     现在合计 **928 ≤ 931** ⇒ 8 列全可见 ✓（改列宽时请照这个预算来 ✓）
             headers: search_headers(),      // 与 search_keys() 同序（见那两个函数的注释）
-            col_widths: [40.0, 320.0, 150.0, 150.0, 64.0, 74.0, 116.0, 98.0],
+            col_widths: [40.0, 340.0, 150.0, 150.0, 66.0, 76.0, 106.0, 108.0],
             aligns: [1, 0, 0, 0, 1, 1, 2, 1],
             header_aligns: [1, 0, 0, 0, 1, 1, 2, 1],
             check_col: 0,
@@ -1224,7 +1216,7 @@ export struct SearchPage {
             image_path: rowIcon,
             // ★ 2026-10-20：排序**保留** —— 表格已提供 `source_row(显示行) → 数据行` 映射，
             //   播放/右键/勾选/下载全走这层，不会再"点 A 放 B" ✓（见 search_page 各访问器 ✓）
-            sortable: true, zebra: true, item_h: 28, header_h: 32, font_size: 14,
+            sortable: true, zebra: true, item_h: 26, header_h: 30, font_size: 14,
             multi_select: true,
             empty_text: "还没有结果 —— 输入关键词后回车搜索"
         })
