@@ -62,7 +62,7 @@ export struct DlSettings {
     int volume = 80         // 播放条音量 0..100（与滑动条同一套整数口径 ✓ = VOLUME_DEF）
     int loop = 1            // 循环档 0=关 / 1=列表 / 2=单曲（= LOOP_DEF，与 LOOP_* 同一套数 ✓）
     string outdir = ""      // 输出目录（"" = 没选过 ⇒ 应用走"脚本目录/downloads" ✓）
-    string fmt = "mp3"      // 搜索页格式过滤（默认 mp3 省空间；"" = 全部格式，其它为小写扩展名）
+    string fmt = ""         // 搜索页格式过滤（默认全部格式；"" = 全部格式，其它为小写扩展名）
     // ★ 2026-12-18：原 bangSrc / bangId / bangOnly（榜单页记忆）随榜单页退役去掉 ✓
     //   （旧配置文件里若还留着这三个键，load 不再读 ⇒ 无影响 ✓）
     int winW = 0            // 主窗口尺寸（0 = 没存过 ⇒ 用 WIN_W_DEF / WIN_H_DEF ✓）
@@ -221,8 +221,6 @@ export func load(): DlSettings {
         if m.has("loop") { s.loop = clamp_loop(jsons.get_int(m, "loop", s.loop)) }
         if m.has("outdir") { s.outdir = jsons.get_str(m, "outdir", "") }
         if m.has("fmt") { s.fmt = jsons.get_str(m, "fmt", "") }
-        // 旧版本（v1）里 fmt 为空 = 全部格式 ⇒ 升级后按新默认 mp3 走一次
-        if jsons.get_int(m, "version", 1) < 2 and s.fmt == "" { s.fmt = "mp3" }
         // ★ 2026-12-18：bangSrc / bangId / bangOnly 随榜单页退役去掉（旧文件里的键不再读 ✓）
         if m.has("winW") { s.winW = clamp_win_w(jsons.get_int(m, "winW", 0)) }
         if m.has("winH") { s.winH = clamp_win_h(jsons.get_int(m, "winH", 0)) }

@@ -881,7 +881,7 @@ struct MusicDlApp {
         }
         if dlShot != "" { print("[foxmusic] 图标目录（自检）：" + imgDir + "\n") }
         titleBar = SDL3.createTitleBar({
-            title: "FoxMusic", h: 32, font_size: 14,
+            title: "FoxMusic -安卿辰", h: 32, font_size: 14,
             // ★ 标题前的应用图标（2026-10-07 新增）：只有文字时标题前面空一块、观感差 ✗
             //   与文字**整体**居中/左对齐，尺寸比窗口按钮图标略大一点（18 vs 16 ✓）
             title_icon: iconApp, title_icon_size: 18,
@@ -1010,8 +1010,7 @@ struct MusicDlApp {
                 fl0.set_dl_worker(dl_worker_shard)
                 flow = fl0
 
-        win.setRootAt(root, 0, titleH)
-    }
+        win.setRootAt(root, 0, titleH)    }
 
 
     // ==================== 事件与主入口 ====================
@@ -1109,7 +1108,7 @@ struct MusicDlApp {
         int h0 = dlset.WIN_H_DEF
         if cfg.winW > 0 { w0 = cfg.winW }
         if cfg.winH > 0 { h0 = cfg.winH }
-        win = SDL3.createWindow({title: "FoxMusic", w: w0, h: h0, flags: 0x20})
+        win = SDL3.createWindow({title: "FoxMusic -安卿辰", w: w0, h: h0, flags: 0x20})
         if not win.ok {
             SDL3.ttfQuit()
             return

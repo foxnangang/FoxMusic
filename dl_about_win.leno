@@ -12,7 +12,6 @@ export const APP_VERSION = "1.0.0"
 
 // ==================== 文案（写成常量 ⇒ 改字不用翻代码 ✓）====================
 const Array[string] CREDITS = [
-    "· 基于 cheng8214/LenoMusic（Apache-2.0）二次开发与品牌改造",
     "· LenoLang / LenoSDL3 —— 语言运行时与 GUI 框架（cheng8214，Apache-2.0）",
     "· 酷我 / 网易云 / QQ音乐 / 酷狗 的公开接口，以及公开的第三方聚合接口 —— 数据来源"
 ]
@@ -79,7 +78,7 @@ func build_body(OverlayDialog ov): VBox {
     head.add(SDL3.createImageView({w: 44, h: 44, image_path: appicon()}),
              {grow: 0, shrink: 0, basis: 44, align: 1})
     var htext = SDL3.createVBox({pad_x: 0, pad_y: 0, spacing: 2})
-    htext.add(SDL3.createLabel({text: "FoxMusic", font_size: 18}), {grow: 0, shrink: 0, align: 0})
+    htext.add(SDL3.createLabel({text: "FoxMusic -安卿辰", font_size: 18}), {grow: 0, shrink: 0, align: 0})
     htext.add(SDL3.createLabel({text: "v" + APP_VERSION + " · Apache-2.0 许可 · 搜索 / 试听 / 下载 / 播放（GUI 与 CLI 共用同一套引擎）",
                                 font_size: 11, text_color: COLOR_DIM, wrap: true, wrap_w: innerW - 56.0}),
               {grow: 0, shrink: 0, align: 0})

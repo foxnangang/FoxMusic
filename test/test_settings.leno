@@ -134,7 +134,7 @@ main() {
     assert_eq(ed.volume, cfg.VOLUME_DEF)
     assert_eq(ed.loop, cfg.LOOP_DEF)
     assert_eq(ed.outdir, "")
-    assert_eq(ed.fmt, "mp3")            // ★ 2026-12-25：新装默认格式 mp3（省空间；旧配置 version<2 自动迁移）
+    assert_eq(ed.fmt, "")
 
     // ---- 试听缓存目录（★ 2026-10-22）----
     DlSettings cc = new DlSettings()
