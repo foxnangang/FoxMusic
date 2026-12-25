@@ -68,10 +68,10 @@ export func pct_of(int g, int e, string st, bool lyriconly): int {
     return p
 }
 
-// 打开目录 / 定位文件：一律**后台线程**发起，不阻塞 UI 主线程
-//   · Windows：Sys.openWith 走 ShellExecuteW（原生、异步、不弹 cmd 黑框）；
-//     Sys.revealInFolder 走 explorer /select（能选中）
-//   · 旧实现用 `cmd /c start` + 同步 `_exec`：cmd/explorer 冷启动 300ms~1s 全卡在 UI 线程上 ✗
+// 打开目录 / 定位文件
+//   · 打开目录：主线程直接 Sys.openWith（ShellExecuteW 原生异步，不阻塞、不弹黑框）
+//     ⚠ 不能放后台线程：线程里 ffi.load 不可用会抛异常 => 按钮点了没反应（2026-12-25 实测踩到）
+//   · 定位文件：Sys.revealInFolder 走 explorer /select（_exec 会等 300ms+）=> 放后台线程不卡 UI ✓
 export func reveal(string path): bool {
     if path == "" { return false }
     if not files.exists(path) { return false }
@@ -88,8 +88,11 @@ export func openfolder(string path): bool {
             return false
         }
     }
-    thr.start(func() { Sys.openWith(path) })
-    return true
+    try {
+        return Sys.openWith(path)
+    } catch e {
+        return false
+    }
 }
 
 // ==================== 下载窗口 ====================
