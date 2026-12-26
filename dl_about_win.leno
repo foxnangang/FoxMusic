@@ -2,13 +2,17 @@
 // dl_about_win.leno — 「关于」浮层（SDL3）
 //
 // 入口：标题栏右侧那个 ⓘ（`images/about.png` ✓ 见 FoxMusic.leno 的 `actions`）→ `show_about_overlay(win)` ✓
-// 窗口内浮层（OverlayDialog）：✕ / ESC / 点遮罩都可关。内容三块：这是什么 / 致谢 / 免责声明。
+// 窗口内浮层（OverlayDialog）：✕ / ESC / 点遮罩都可关。
+// ★ 2026-12-25 改版（参考 Fox-Panel 关于页）：居中图标 + 品牌大字 + 副标题 + 版本徽标/作者
+//   → 三张信息卡片（自动更新 / 运行平台 / 支持音源）→ 链接按钮行（GitHub / Releases / 博客）
+//   → 致谢 → 免责声明 → 底部作者信息；全部保留原有内容与离线可读。
 import "SDL3" as SDL3
+import "Sys" as Sys
 import dirs
-use SDL3.(Window, OverlayDialog, VBox, ScrollView)
+use SDL3.(Window, OverlayDialog, VBox, ScrollView, Button)
 
 // 版本号：与 CLI 的 `foxmusic_cli.leno` 里那个 `VERSION` **同一口径**（发版时两处一起改 ✓）
-export const APP_VERSION = "1.1.0"
+export const APP_VERSION = "1.1.1"
 
 // ==================== 文案（写成常量 ⇒ 改字不用翻代码 ✓）====================
 const Array[string] CREDITS = [
@@ -24,8 +28,22 @@ const Array[string] DISCLAIMER = [
     "· 若权利人认为本工具不妥，请联系作者删除。"
 ]
 
-const COLOR_DIM = #5A5A5AFF
-const COLOR_LINE = #D5D8DFFF
+// 链接（点击用系统默认浏览器打开 ✓）
+const REPO_URL = "https://github.com/foxnangang/FoxMusic"
+const REL_URL = "https://github.com/foxnangang/FoxMusic/releases"
+const BLOG_URL = "https://www.foxnan.com"
+const NEWS_URL = "https://hot.foxnan.com/"         // AI 快讯
+const LEADS_URL = "https://v.foxnan.com/"          // AI 获客工具
+const FOXKIT_URL = "https://dy.foxnan.com/"        // FoxKit 创作者工具箱
+const DYDL_URL = "https://dy.foxnan.com/down/"     // 抖音作品下载
+const WXDL_URL = "https://wx.foxnan.com/"          // 视频号下载
+
+const COLOR_TEXT = #1D1D1FFF
+const COLOR_DIM = #6E6E73FF
+const COLOR_LINE = #E5E5EAFF
+const COLOR_CARD = #F2F3F5FF
+const COLOR_BRAND = #007AFFFF
+const COLOR_BRAND_BG = #E8F0FEFF
 
 func joinlines(Array[string] ls): string {
     string s = ""
@@ -41,12 +59,21 @@ func appicon(): string {
     return dirs.join(dirs.join(dirs.res_dir(), "images"), "index.png")
 }
 
+func openlink(string url): bool {
+    try {
+        return Sys.openWith(url)
+    } catch e {
+        print("[about] 打开链接失败：" + e.msg + "\n")
+        return false
+    }
+}
+
 OverlayDialog? gDlg = null
 bool gOpen = false
 
 func ensure_overlay(Window parent): OverlayDialog {
     if gDlg is OverlayDialog => d { return d }
-    OverlayDialog d = SDL3.createOverlayDialog({w: 560, h: 400, title: "关于 FoxMusic", title_size: 14, scrim: 60})
+    OverlayDialog d = SDL3.createOverlayDialog({w: 680, h: 620, title: "关于 FoxMusic", title_size: 14, scrim: 60})
     d.on_close(func() { gOpen = false })
     parent.addOverlayDialog(d)
     gDlg = d
@@ -62,44 +89,108 @@ export func show_about_overlay(Window parent) {
     SDL3.markFrameRedraw()
 }
 
+// 一张圆角信息卡片（标题 + 副标题，浅灰底无边框；与主界面 Apple 浅色风一致 ✓）
+func info_card(string title, string sub, float subW): VBox {
+    var card = SDL3.createVBox({h: 68, pad_x: 12, pad_y: 8, spacing: 2,
+                                bg_color: COLOR_CARD, bg_radius: 10.0})
+    card.add(SDL3.createLabel({text: title, font_size: 12, font_style: 1, text_color: COLOR_TEXT}),
+             {grow: 0, shrink: 0, align: 0})
+    card.add(SDL3.createLabel({text: sub, font_size: 11, text_color: COLOR_DIM,
+                               wrap: true, wrap_w: subW}),
+             {grow: 0, shrink: 0, align: 0})
+    return card
+}
+
+func link_button(string text, string url, float w): Button {
+    Button b = SDL3.createButton({w: w, h: 34, text: text, font_size: 12, radius: 17,
+                                  bg_color: COLOR_CARD, text_color: COLOR_TEXT,
+                                  hover_color: COLOR_BRAND_BG, pressed_color: #D2E3FCFF})
+    b.set_tip(url)
+    b.on_click(func() { openlink(url) })
+    return b
+}
+
 func build_body(OverlayDialog ov): VBox {
-    int dw = 560
-    int dh = 360
+    int dw = 680
+    int dh = 580
     var body = SDL3.createVBox({x: 0, y: 0, w: dw - 4, h: dh, pad_x: 18, pad_y: 10, spacing: 8})
     ScrollView sv = SDL3.createScrollView({w: dw - 36, h: dh - 60, border: false, bar_w: 8.0,
                                            bg_color: #00000000})
-    var root = SDL3.createVBox({x: 0, y: 0, w: dw - 52, h: 1, pad_x: 4, pad_y: 0, spacing: 8})
+    var root = SDL3.createVBox({x: 0, y: 0, w: dw - 52, h: 1, pad_x: 4, pad_y: 0, spacing: 10})
 
-    float innerW = _float(dw - 56)
+    float innerW = _float(dw - 60)
 
-    // ---- ① 头部：图标 + 名称 + 版本 ----
-    var head = SDL3.createHBox({h: 46, pad_x: 0, pad_y: 0, spacing: 12})
-    head.add(SDL3.createImageView({w: 44, h: 44, image_path: appicon()}),
-             {grow: 0, shrink: 0, basis: 44, align: 1})
-    var htext = SDL3.createVBox({pad_x: 0, pad_y: 0, spacing: 2})
-    htext.add(SDL3.createLabel({text: "FoxMusic -安卿辰", font_size: 18}), {grow: 0, shrink: 0, align: 0})
-    htext.add(SDL3.createLabel({text: "v" + APP_VERSION + " · Apache-2.0 许可 · 搜索 / 试听 / 下载 / 播放（GUI 与 CLI 共用同一套引擎）",
-                                font_size: 11, text_color: COLOR_DIM, wrap: true, wrap_w: innerW - 56.0}),
-              {grow: 0, shrink: 0, align: 0})
-    head.add(htext, {grow: 1, shrink: 1, align: 1})
-    root.add(head, {grow: 0, shrink: 0, align: 3})
+    // ---- ① 顶部居中：图标 + 品牌 + 副标题 + 版本徽标 / 作者 ----
+    var hero = SDL3.createVBox({h: 164, pad_x: 0, pad_y: 4, spacing: 6})
+    hero.add(SDL3.createImageView({w: 64, h: 64, image_path: appicon(), radius: 14.0}),
+             {grow: 0, shrink: 0, align: 1})
+    hero.add(SDL3.createLabel({text: "FoxMusic -安卿辰", font_size: 24, font_style: 1,
+                               align: 1, align_box: true, text_color: COLOR_TEXT}),
+             {grow: 0, shrink: 0, align: 3})
+    hero.add(SDL3.createLabel({text: "多音源音乐搜索 · 边下边播 · 无损下载", font_size: 12,
+                               align: 1, align_box: true, text_color: COLOR_DIM}),
+             {grow: 0, shrink: 0, align: 3})
 
-    // ---- ② 致谢 ----
-    root.add(SDL3.createSeparator({w: 100, color: COLOR_LINE}), {grow: 0, shrink: 0, align: 3})
+    var badgeRow = SDL3.createHBox({h: 24, pad_x: 0, pad_y: 0, spacing: 10, justify: 1})
+    var pill = SDL3.createVBox({w: 78, h: 24, pad_x: 8, pad_y: 0, bg_color: COLOR_BRAND_BG, bg_radius: 12.0})
+    pill.add(SDL3.createLabel({text: "v" + APP_VERSION, font_size: 11, align: 1, align_box: true,
+                               text_color: COLOR_BRAND}),
+             {grow: 1, shrink: 1, align: 3})
+    badgeRow.add(pill, {grow: 0, shrink: 0, basis: 78, align: 1})
+    badgeRow.add(SDL3.createLabel({text: "作者：安卿辰", font_size: 12, text_color: COLOR_DIM}),
+                 {grow: 0, shrink: 0, align: 1})
+    hero.add(badgeRow, {grow: 0, shrink: 0, align: 3})
+    root.add(hero, {grow: 0, shrink: 0, align: 3})
+
+    // ---- ② 三张信息卡片（自动更新 / 运行平台 / 支持音源）----
+    var cards = SDL3.createHBox({h: 68, pad_x: 0, pad_y: 0, spacing: 10})
+    float subW = (innerW - 20.0) / 3.0 - 26.0
+    cards.add(info_card("自动更新", "已启用 · SHA-256 校验", subW), {grow: 1, shrink: 1, basis: 190, align: 3})
+    cards.add(info_card("运行平台", "Windows x64 · 单文件", subW), {grow: 1, shrink: 1, basis: 190, align: 3})
+    cards.add(info_card("支持音源", "酷我 / 网易云 / 酷狗 等 5 个", subW), {grow: 1, shrink: 1, basis: 190, align: 3})
+    root.add(cards, {grow: 0, shrink: 0, align: 3})
+
+    root.add(SDL3.createSeparator({w: innerW, color: COLOR_LINE, thickness: 1}),
+             {grow: 0, shrink: 0, align: 3})
+
+    // ---- ③ 链接按钮（两行：项目/资讯 与 创作者工具；网址取自 Fox-Panel 关于页同一套 ✓）----
+    var links1 = SDL3.dialogButtonRow([
+        link_button("GitHub 仓库", REPO_URL, 116),
+        link_button("AI 快讯", NEWS_URL, 90),
+        link_button("AI 获客工具", LEADS_URL, 112),
+        link_button("Releases 下载", REL_URL, 126)
+    ], 10)
+    root.add(links1, {grow: 0, shrink: 0, align: 3})
+    var links2 = SDL3.dialogButtonRow([
+        link_button("FoxKit 创作者工具箱", FOXKIT_URL, 164),
+        link_button("抖音作品下载", DYDL_URL, 116),
+        link_button("视频号下载", WXDL_URL, 100),
+        link_button("作者博客", BLOG_URL, 90)
+    ], 10)
+    root.add(links2, {grow: 0, shrink: 0, align: 3})
+
+    root.add(SDL3.createSeparator({w: innerW, color: COLOR_LINE, thickness: 1}),
+             {grow: 0, shrink: 0, align: 3})
+
+    // ---- ④ 致谢 ----
     root.add(SDL3.createLabel({text: "致谢（这份工具的每一块都不是凭空来的）", font_size: 13}),
              {grow: 0, shrink: 0, align: 0})
-    root.add(SDL3.createLabel({text: joinlines(CREDITS), font_size: 12, text_color: COLOR_DIM,
+    root.add(SDL3.createLabel({text: joinlines(CREDITS), font_size: 11, text_color: COLOR_DIM,
                                wrap: true, wrap_w: innerW}),
              {grow: 0, shrink: 0, align: 0})
 
-    // ---- ③ 免责声明 ----
-    root.add(SDL3.createSeparator({w: 100, color: COLOR_LINE}), {grow: 0, shrink: 0, align: 3})
+    // ---- ⑤ 免责声明 ----
     root.add(SDL3.createLabel({text: "免责声明", font_size: 13}), {grow: 0, shrink: 0, align: 0})
-    root.add(SDL3.createLabel({text: joinlines(DISCLAIMER), font_size: 12, text_color: COLOR_DIM,
+    root.add(SDL3.createLabel({text: joinlines(DISCLAIMER), font_size: 11, text_color: COLOR_DIM,
                                wrap: true, wrap_w: innerW}),
              {grow: 0, shrink: 0, align: 0})
 
-    // ---- ④ 按钮行 ----
+    // ---- ⑥ 底部作者信息 ----
+    root.add(SDL3.createLabel({text: "FoxMusic · 作者 安卿辰 · www.foxnan.com", font_size: 11,
+                               align: 1, align_box: true, text_color: COLOR_DIM}),
+             {grow: 0, shrink: 0, align: 3})
+
+    // ---- ⑦ 按钮行 ----
     var closeBtn = SDL3.createButton({w: 100, h: 32, text: "关闭", type: "primary", font_size: 13})
     var btnRow = SDL3.dialogButtonRow([closeBtn], 10)
     closeBtn.on_click(func() { ov.close() })
