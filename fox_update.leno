@@ -214,9 +214,11 @@ func check_worker(any ch, string cur): bool {
     return true
 }
 
-// 下载更新包：分片 Range 写盘 → 大小 / SHA-256 校验 → 回传 done / fail
+// 下载更新包：分片 Range 追加写盘 → 大小 / SHA-256 校验 → 回传 done / fail
 //   ⚠ 整包**只开一个写句柄**（"ab" 保持到结束）——早先每片 open("ab") 再关，实测偶发
 //     「无法打开文件」（文件长到 12MB 时被杀软/索引器扫到占用 ⇒ 重开失败）；一次打开写完最稳 ✓
+//   ⚠ 2026-12-26：GitHub 下载在国内常中途断流（单片只回几百 KB 就结束）。
+//     短片不再当作结束，而是追加后从新偏移继续请求（断点续传）；连续 8 次无进展才判失败 ✓
 func download_worker(any ch, string url, string outpath, string expectSha, int expectSize): bool {
     var fh = null
     try {
@@ -229,53 +231,83 @@ func download_worker(any ch, string url, string outpath, string expectSha, int e
         client.setUserAgent("FoxMusic-Updater")
         client.setTimeout(30000)
         client.setSSLVerify(false, false)
-        try {
-            if files.exists(outpath) { files.delete(outpath) }
-        } catch e {
-            print("[update] 清理旧包失败：" + e.msg + "\n")
+        int got = fsize(outpath)            // 续传：沿用上次未完成的字节
+        if expectSize > 0 and got > expectSize {
+            got = 0
+            try { files.delete(outpath) } catch e { print("[update] 清理超限旧包失败：" + e.msg + "\n") }
         }
         fh = files.open(outpath, "ab")
-        int got = 0
-        int fails = 0
-        while true {
-            int end = got + UPD_CHUNK - 1
-            client.replaceHeaders(["Range: bytes=" + _str(got) + "-" + _str(end)])
-            Response resp = client.get(url)
-            if resp.statusCode == 200 {
-                // 服务端忽略 Range ⇒ 整包覆盖写（进度一步到位，但结果正确 ✓）
-                string whole = resp.rawBody()
+        int stale = 0                       // 连续无进展次数（网络中断 / 重试）
+        int rounds = 0
+        string lastHttp = ""
+        bool done = false
+        while not done {
+            rounds = rounds + 1
+            if rounds > 200 {
                 fh.close()
                 fh = null
-                files.write(outpath, whole)
-                got = fsize(outpath)
-                sendmsg(ch, ["progress", _str(got), _str(if expectSize > 0 then expectSize else got)])
-                break
+                sendmsg(ch, ["fail", "下载重试次数过多，请稍后重试或手动下载"])
+                return false
             }
-            if resp.statusCode == 416 {
-                break
-            }
-            if resp.statusCode != 206 {
-                fails = fails + 1
-                if fails > 3 {
+            int before = got
+            try {
+                int end = got + UPD_CHUNK - 1
+                client.replaceHeaders(["Range: bytes=" + _str(got) + "-" + _str(end)])
+                Response resp = client.get(url)
+                lastHttp = _str(resp.statusCode)
+                if resp.statusCode == 200 {
+                    // 服务端忽略 Range ⇒ 整包覆盖写（进度一步到位，但结果正确 ✓）
+                    string whole = resp.rawBody()
                     fh.close()
                     fh = null
-                    sendmsg(ch, ["fail", "下载失败（HTTP " + _str(resp.statusCode) + "）"])
+                    files.write(outpath, whole)
+                    got = fsize(outpath)
+                    sendmsg(ch, ["progress", _str(got), _str(if expectSize > 0 then expectSize else got)])
+                    done = true
+                } eif resp.statusCode == 416 {
+                    done = true             // 服务端认为已到文件末尾
+                } eif resp.statusCode != 206 {
+                    stale = stale + 1
+                    if stale > 8 {
+                        fh.close()
+                        fh = null
+                        sendmsg(ch, ["fail", "下载失败（HTTP " + lastHttp + "）"])
+                        return false
+                    }
+                } else {
+                    string raw = resp.rawBody()
+                    int blen = raw.byte_len()
+                    if blen > 0 {
+                        fh.write(raw)
+                        got = got + blen
+                        sendmsg(ch, ["progress", _str(got), _str(expectSize)])
+                    }
+                }
+            } catch e {
+                stale = stale + 1
+                if stale > 8 {
+                    fh.close()
+                    fh = null
+                    sendmsg(ch, ["fail", "下载中断：" + e.msg])
                     return false
                 }
                 continue
             }
-            string raw = resp.rawBody()
-            int blen = raw.byte_len()
-            if blen == 0 { break }
-            fh.write(raw)
-            got = got + blen
-            sendmsg(ch, ["progress", _str(got), _str(expectSize)])
-            fails = 0
+            if done { break }
             if expectSize > 0 and got >= expectSize { break }
-            if blen < UPD_CHUNK { break }
+            if got > before {
+                stale = 0                   // 有进展 ⇒ 清零，短片也从新偏移继续请求
+            } else {
+                stale = stale + 1
+                if stale > 8 {
+                    fh.close()
+                    fh = null
+                    sendmsg(ch, ["fail", "下载中断（连续无进展，HTTP " + lastHttp + "）"])
+                    return false
+                }
+            }
         }
-        fh.close()
-        fh = null
+        if fh != null { fh.close(); fh = null }
         int finalSize = fsize(outpath)
         if expectSize > 0 and finalSize != expectSize {
             sendmsg(ch, ["fail", "下载不完整（" + _str(finalSize) + " / " + _str(expectSize) + " 字节）"])
@@ -379,13 +411,10 @@ export func start_download(): bool {
         set_state(ST_DLFAIL)
         return false
     }
-    string outp = dirs.join(dir, "FoxMusic-" + gTag + ".exe")
-    try {
-        if files.exists(outp) { files.delete(outp) }
-    } catch e {
-        print("[update] 清理旧包失败：" + e.msg + "\n")
-    }
-    gGot = 0
+    // 文件名带摘要前 8 位：资产变更自动换新包，未完成的旧包则用于断点续传
+    string sha8 = if gSha.len() >= 8 then gSha.slice(0, 7) else "nosha"
+    string outp = dirs.join(dir, "FoxMusic-" + gTag + "-" + sha8 + ".exe")
+    gGot = fsize(outp)
     gErr = ""
     gCh = threads.channel(64)
     set_state(ST_DOWNLOADING)
