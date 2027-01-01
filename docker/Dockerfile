@@ -4,8 +4,7 @@
 # 用法：
 #   docker run --rm -v "$PWD/music:/downloads" foxmusic-cli -n 3 -o /downloads 周杰伦 晴天
 #   docker run --rm foxmusic-cli -s 周杰伦 晴天          # 只搜索
-FROM alpine:3.21
-RUN apk add --no-cache gcompat
+FROM ubuntu:24.04
 COPY foxmusic_cli /usr/local/bin/foxmusic
 RUN chmod +x /usr/local/bin/foxmusic && mkdir -p /downloads
 WORKDIR /downloads
