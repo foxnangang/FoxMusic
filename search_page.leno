@@ -363,14 +363,14 @@ export struct SearchPage {
     // 下拉框选项 = 「全部格式」+ **搜到的**那些扩展名（去重 + 插入排序 ✓，几条而已）
     //   ⚠ `set_selected` **会触发 on_change**（sdl_combobox:177 ✓）⇒ 处理函数必须是幂等的 ✓
     func refresh_fmt_items() {
-        // ★ 2027-01-02：候选收敛为「全部格式 / flac / mp3」三种（用户口径 ✓）
+        // ★ 2027-01-02：候选收敛为「全部格式 / mp3 / flac」三种（用户口径 ✓，mp3 在前 ✓）
         //   重搜不变集合 ⇒ 保住用户原来选的那项即可 ✓
         string keep = ""
         if fmtBox.get_selected() > 0 { keep = fmtBox.get_selected_text() }
         Array[string] its = []
         its.add("全部格式")
-        its.add("flac")
         its.add("mp3")
+        its.add("flac")
         fmtBox.set_items(its)                  // 会把越界的 sel 复位成 -1 ✓（那也当"全部" ✓）
         // ⚠ 下面到 `on_fmt_changed()` 为止全是**程序化**设置（不是用户选的）⇒ 用 fmtProg 标上 ✓
         fmtProg = true
@@ -995,7 +995,8 @@ export struct SearchPage {
         //   · 双击（= 播放 ✓）不碰下载 ⇒ 与这里无关 ✓
         row1.add(SDL3.createLabel({text: "格式", font_size: 13}), {grow: 0, shrink: 0, align: 1})
         // 固定常用格式：搜索之前就能先选好（搜到后自动按它过滤；没搜到会明确提示）
-        Array[string] fixedFmts = ["全部格式", "flac", "mp3", "aac", "m4a", "ogg", "wav"]
+        // ★ 2027-01-02：启动时也用收敛后的三项候选（原 7 项让下拉显得很乱 ✗）；mp3 排 flac 前（用户口径 ✓）
+        Array[string] fixedFmts = ["全部格式", "mp3", "flac"]
         int fsel = 0
         if wantFmt != "" {
             string wf = strings.to_lower(wantFmt)

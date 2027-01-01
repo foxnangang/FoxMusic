@@ -12,7 +12,7 @@ import dirs
 use SDL3.(Window, OverlayDialog, VBox, ScrollView, Button)
 
 // 版本号：与 CLI 的 `foxmusic_cli.leno` 里那个 `VERSION` **同一口径**（发版时两处一起改 ✓）
-export const APP_VERSION = "1.4.1"
+export const APP_VERSION = "1.4.2"
 
 // ==================== 文案（写成常量 ⇒ 改字不用翻代码 ✓）====================
 const Array[string] CREDITS = [
@@ -152,18 +152,15 @@ func build_body(OverlayDialog ov): VBox {
     root.add(SDL3.createSeparator({w: innerW, color: COLOR_LINE, thickness: 1}),
              {grow: 0, shrink: 0, align: 3})
 
-    // ---- ③ 链接按钮（两行：官方网站/GitHub 与 作者生态；2027-01-02 收敛 ✓）----
+    // ---- ③ 链接按钮（★ 2027-01-02 合并为一排 ✓：总宽 560 ≤ 内宽 620；文案微缩以放下）----
     var links1 = SDL3.dialogButtonRow([
-        link_button("官方网站", SITE_URL, 116),
-        link_button("GitHub 仓库", REPO_URL, 116)
+        link_button("官方网站", SITE_URL, 96),
+        link_button("GitHub", REPO_URL, 92),
+        link_button("AI 快讯", NEWS_URL, 84),
+        link_button("AI 获客工具", LEADS_URL, 110),
+        link_button("FoxKit 工具箱", FOXKIT_URL, 130)
     ], 12)
     root.add(links1, {grow: 0, shrink: 0, align: 3})
-    var links2 = SDL3.dialogButtonRow([
-        link_button("AI 快讯", NEWS_URL, 92),
-        link_button("AI 获客工具", LEADS_URL, 114),
-        link_button("FoxKit 创作者工具箱", FOXKIT_URL, 168)
-    ], 12)
-    root.add(links2, {grow: 0, shrink: 0, align: 3})
 
     root.add(SDL3.createSeparator({w: innerW, color: COLOR_LINE, thickness: 1}),
              {grow: 0, shrink: 0, align: 3})
