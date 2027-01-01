@@ -23,5 +23,5 @@
 onefile   = true
 #   updater/**：自动更新的外部脚本（updater.ps1 等待退出并替换 exe，launch.vbs 隐藏启动）——
 #     运行时会复制到 %LOCALAPPDATA%\FoxMusic\update\ 再执行（见 fox_update.launch_updater ✓）
-resources = ["images/**", "updater/**"]
+resources = ["images/**", "updater/**", "updater-linux/**"]
 icon      = "app.ico"

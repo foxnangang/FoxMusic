@@ -1,0 +1,167 @@
+// ★ FoxMusic 修改声明（2027-01-02）：本文件为 FoxMusic 新增模块；原归属声明见 NOTICE。
+// fox_stats.leno — 匿名使用统计（纯计数遥测，用于长期监测用户规模与功能使用）
+//
+// 数据白名单（只有这些字段，禁止扩大）：
+//   device_id  首次启动本地随机生成并固化的 32 位 hex（与硬件 / 网络身份无关）
+//   session_id 每次启动随机生成的 16 位 hex
+//   version    客户端版本号；platform "windows" / "linux"
+//   事件 t：固定枚举（见 EV_* 与服务端同一份白名单）；可选粗粒度 meta m（下载格式档 / 音源名），
+//          **绝不携带**歌名、搜索关键词、文件路径等任何内容信息
+// 机制：内存队列 → 凑批（满 20 条或 5 分钟心跳）POST /api/stats/collect；
+//      上报走后台线程，成功与否都不重试（计数性质，丢一批可容忍），绝不阻塞 UI。
+import strings
+import files
+import dirs
+import threads
+import times
+import jsons
+import "WebNet" as net
+import "Crypto" as crypto
+
+use net.(Response, HttpClient)
+
+const STATS_API = "https://foxmusic.foxnan.com/api/stats/collect"
+const FLUSH_N = 20             // 队列满 20 条即发一批
+const HEARTBEAT_TICKS = 2500   // 主循环 120ms/拍 × 2500 = 5 分钟一次 heartbeat
+const QUEUE_MAX = 500          // 队列上限（断网时丢最老的，不无限堆积）
+const BATCH_MAX = 50           // 单批最多条数
+
+string gDid = ""
+string gSid = ""
+string gVer = ""
+string gPlat = ""
+Array[string] gQueue = []      // 每条形如 "事件|毫秒|meta"
+int gTicks = 0
+
+func env_or(string key, string dflt): string {
+    var v = _env(key)
+    if v == null { return dflt }
+    string s = _str(v)
+    if s == "" { return dflt }
+    return s
+}
+
+// 配置目录（口径与 dl_settings.app_dir 一致：%APPDATA%\FoxMusic 或 ~/.config/FoxMusic）
+func stats_dir(): string {
+    if _os() == "windows" {
+        return dirs.join(env_or("APPDATA", _tmpdir()), "FoxMusic")
+    }
+    string base = env_or("XDG_CONFIG_HOME", "")
+    if base == "" {
+        string home = env_or("HOME", "")
+        if home == "" { base = _tmpdir() } else { base = dirs.join(home, ".config") }
+    }
+    return dirs.join(base, "FoxMusic")
+}
+
+// 首次启动生成 device_id（随机因子混合时间，sha256 后固化；之后一直读本地文件）
+func ensure_ids(string ver) {
+    gVer = ver
+    gPlat = if _os() == "windows" then "windows" else "linux"
+    string dir = stats_dir()
+    string pf = dirs.join(dir, "stats.json")
+    try {
+        if files.exists(pf) {
+            var j = jsons.decode(files.read(pf)) as Dict[string, any]
+            if j != null { gDid = strings.to_lower(strings.trim(jsons.get_str(j, "device_id", ""))) }
+        }
+    } catch e {
+        print("[stats] 读取 stats.json 失败：" + e.msg + "\n")
+    }
+    if gDid.len() != 32 {
+        gDid = crypto.sha256("foxmusic-device-" + _str(times.now()) + "-" + _str(times.ms())
+                             + "-" + _str(files.exists(pf)))
+        gDid = gDid.slice(0, 31)
+        try {
+            if not dirs.exists(dir) { dirs.mkdir_p(dir) }
+            files.write(pf, "{\"device_id\":\"" + gDid + "\"}")
+        } catch e {
+            print("[stats] 写 stats.json 失败：" + e.msg + "\n")
+        }
+    }
+    gSid = crypto.sha256("foxmusic-session-" + gDid + "-" + _str(times.ms()))
+    gSid = gSid.slice(0, 15)
+}
+
+// 记一笔事件（meta 只允许粗粒度枚举词：格式档 / 音源名，传空串表示无）
+export func track(string ev, string meta) {
+    if gDid == "" { return }
+    if gQueue.len() >= QUEUE_MAX { gQueue.remove(0) }
+    gQueue.add(ev + "|" + _str(times.ms()) + "|" + meta)
+}
+
+// 后台上报一批（快照；成功与否都不重试）
+func post_batch(string body) {
+    try {
+        HttpClient client = net.createClient()
+        if not client.isOk() { return }
+        defer client.close()
+        client.setTimeout(8000)
+        client.setSSLVerify(false, false)
+        client.setUserAgent("FoxMusic-Stats")
+        client.replaceHeaders(["Content-Type: application/json"])
+        Response resp = client.post(STATS_API, body)
+        if resp.statusCode != 200 {
+            print("[stats] 上报失败 HTTP " + _str(resp.statusCode) + "（丢弃本批）\n")
+        }
+    } catch e {
+        print("[stats] 上报异常（丢弃本批）：" + e.msg + "\n")
+    }
+}
+
+// 主循环每拍调用；ver 只在首拍用（lazy 初始化 ⇒ 宿主一行接线即可）
+export func tick(string ver) {
+    if gDid == "" {
+        ensure_ids(ver)
+        track("app_start", "")
+        return
+    }
+    gTicks = gTicks + 1
+    bool heartbeat = gTicks >= HEARTBEAT_TICKS
+    if heartbeat {
+        gTicks = 0
+        track("heartbeat", "")
+    }
+    if gQueue.len() >= FLUSH_N or (heartbeat and gQueue.len() > 0) {
+        flush()
+    }
+}
+
+func flush() {
+    int n = if gQueue.len() > BATCH_MAX then BATCH_MAX else gQueue.len()
+    if n == 0 { return }
+    string body = "{\"d\":\"" + gDid + "\",\"s\":\"" + gSid + "\",\"v\":\"" + gVer
+                  + "\",\"p\":\"" + gPlat + "\",\"e\":["
+    int i = 0
+    while i < n {
+        string one = gQueue[i]
+        int p1 = strings.find(one, "|")
+        int p2 = -1
+        if p1 >= 0 { p2 = strings.find(one.slice(p1 + 1, one.len() - 1), "|") }
+        string ev = one
+        string ts = "0"
+        string meta = ""
+        if p1 > 0 {
+            ev = one.slice(0, p1 - 1)
+            int rest0 = p1 + 1
+            if p2 >= 0 {
+                ts = one.slice(rest0, rest0 + p2 - 1)
+                meta = one.slice(rest0 + p2 + 1, one.len() - 1)
+            } else {
+                ts = one.slice(rest0, one.len() - 1)
+            }
+        }
+        if i > 0 { body = body + "," }
+        body = body + "{\"t\":\"" + ev + "\",\"ts\":" + ts + ",\"m\":\"" + meta + "\"}"
+        i = i + 1
+    }
+    body = body + "]}"
+    // 摘掉本批（组包用的就是快照，主线程单线程序 ⇒ 无并发）
+    int k = 0
+    while k < n {
+        gQueue.remove(0)
+        k = k + 1
+    }
+    string snap = body
+    threads.start(func() { post_batch(snap) })
+}

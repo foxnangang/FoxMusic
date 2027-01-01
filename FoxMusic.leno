@@ -68,6 +68,7 @@ import "./search_page.leno" as spg           // 搜索页（★ 2026-10-11 从�
 import "./dl_flow.leno" as dlf               // 下载编排 + 边下边播（★ 2026-10-11 从本文件拧出 ✓）
 import "./fox_theme.leno" as fth             // FoxMusic 浅色主题（Apple 风格：系统灰 + 白卡片 + Apple 蓝）
 import "./fox_update.leno" as fx             // 自动更新：检查 / 下载 / 校验 / 重启替换（2026-12-25）
+import "./fox_stats.leno" as fst            // 匿名使用统计：纯计数遥测（2027-01-02）
 
 use SDL3.(Event, Renderer, Window, TitleBar, Label, Button, CheckBox, Table, ProgressBar, HBox, VBox, Edit, SpinBox, Separator, Scancode, ComboBox, ImageView)
 use dlw.DlWindow
@@ -240,6 +241,7 @@ struct MusicDlApp {
         selfcheck_click_tick()     // DPCLICK / DSEEK / DCTX / DDBL / 退出路径
         selfcheck_search_tick()    // DSEARCH（自动搜索）
         poll_update_tick()         // 自动更新：检查 / 下载进度 / 应用（状态机在 fox_update.leno）
+        fst.tick(dlabout.APP_VERSION)  // 匿名统计：lazy 初始化 / 心跳 / 凑批上报
         dlswin.tick_update_ui()    // 设置浮层开着时刷新「软件更新」那一行
         // ★ 歌词面板里点了"立即下载歌词" ⇒ 由**本文件**去下（要起线程 + 开下载窗口，只有这里能做 ✓）
         //   ⚠ 拿得到歌曲 ID 的前提：当前这首**在当前播放队列里**（队列项带整行 ✓）
@@ -1703,6 +1705,7 @@ struct MusicDlApp {
             fx.set_current_version(dlabout.APP_VERSION)
             string res = fx.consume_result()
             if res != "" {
+                fst.track("update_applied", "")
                 stateLbl.set_text(res)
                 SDL3.markFrameRedraw()
             }
@@ -1716,6 +1719,7 @@ struct MusicDlApp {
             gUpdSeenSeq = sq
             int st = fx.state()
             if st == fx.ST_FOUND {
+                fst.track("update_found", "")
                 print("[update] 发现新版本 " + fx.latest_tag() + "（当前 v" + dlabout.APP_VERSION + "）\n")
                 stateLbl.set_text(fx.status_text())
                 if gUpdAuto > 0 {

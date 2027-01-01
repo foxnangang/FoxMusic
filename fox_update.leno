@@ -48,6 +48,7 @@ string gErr = ""
 bool gManual = false
 bool gApplied = false
 string gNewPath = ""
+string gPlat = "windows"        // "windows" / "linux"（start_check 时按 _os 设置）
 Channel? gCh = null
 
 // ==================== 纯逻辑（可离线单测）====================
@@ -183,11 +184,18 @@ func check_worker(any ch, string cur): bool {
             sendmsg(ch, ["none", tag])
             return true
         }
-        string url = jsons.get_str(j, "url", "")
-        string sha = strings.to_lower(strings.trim(jsons.get_str(j, "sha256", "")))
-        int size = jsons.get_int(j, "size", 0)
+        // 平台子对象：{"windows":{size,sha256,url},"linux":{...}}
+        var plat = jsons.get_obj(j, gPlat)
+        if plat == null { plat = jsons.get_obj(j, "windows") }   // 兼容旧结构（顶层 size/sha256/url）
+        if plat == null {
+            sendmsg(ch, ["err", "接口没有本平台的安装包信息"])
+            return true
+        }
+        string url = jsons.get_str(plat, "url", "")
+        string sha = strings.to_lower(strings.trim(jsons.get_str(plat, "sha256", "")))
+        int size = jsons.get_int(plat, "size", 0)
         if url == "" {
-            sendmsg(ch, ["err", "新版本未附带安装包地址"])
+            sendmsg(ch, ["err", "新版本未附带本平台安装包地址"])
             return true
         }
         sendmsg(ch, ["ok", tag, _str(size), sha, url])
@@ -366,6 +374,7 @@ export func status_text(): string {
 
 export func start_check(string cur, bool manual): bool {
     if gState == ST_CHECKING or gState == ST_DOWNLOADING { return false }
+    gPlat = if _os() == "windows" then "windows" else "linux"
     if gState == ST_READY { return false }
     gCur = cur
     gManual = manual
@@ -466,6 +475,32 @@ export func launch_updater(): bool {
         gErr = "当前不是打包后的 FoxMusic.exe，无法自动替换"
         set_state(ST_ERROR)
         return false
+    }
+    if _os() != "windows" {
+        // Linux：bash 更新器（等退出 → 替换 → 重启 → 存活检查，失败回滚；见 updater-linux/updater.sh）
+        string shSrc = dirs.join(dirs.res_dir(), "updater-linux", "updater.sh")
+        if not files.exists(shSrc) {
+            gErr = "缺少更新脚本资源（updater-linux/updater.sh）"
+            set_state(ST_ERROR)
+            return false
+        }
+        try {
+            string dir = update_dir()
+            if not dirs.exists(dir) { dirs.mkdir_p(dir) }
+            string sh = dirs.join(dir, "updater.sh")
+            files.write(sh, files.read(shSrc))
+            string resFile = dirs.join(dir, "result.txt")
+            if files.exists(resFile) { files.delete(resFile) }
+            string cmd = "nohup bash \"" + sh + "\" \"" + target + "\" \"" + gNewPath
+                + "\" \"" + resFile + "\" \"" + gTag + "\" >/dev/null 2>&1 &"
+            _exec(cmd)
+            gApplied = true
+            return true
+        } catch e {
+            gErr = "启动更新程序失败：" + e.msg
+            set_state(ST_ERROR)
+            return false
+        }
     }
     string resUpd = dirs.join(dirs.res_dir(), "updater")
     string ps1Src = dirs.join(resUpd, "updater.ps1")

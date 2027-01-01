@@ -50,6 +50,7 @@ import times
 import SDL3
 import "sdl_progress" as prgb          // 复用"画进任意矩形"的观感（与进度条控件同源 ✓）
 import "./player.leno" as pl
+import "./fox_stats.leno" as fst         // 匿名使用统计（纯计数 ✓）
 use pl.Player
 use SDL3.(Event, Renderer, Label, Button, Slider, ProgressBar, Canvas, ListBox, AnchorBox, HBox, VBox, Scancode, Font, SDL_Rect)
 
@@ -612,6 +613,7 @@ export struct PlayerBar {
                                 hostLbl?.set_text("正在扫描下载目录… 扫完再点歌 ")
                             } eif r < w.count() {
                                 w.play_index(r)
+                                fst.track("play", "")
                                 lastIdx = -1    // 让 tick 下一拍必然刷一次状态栏 ⇒ 点了立刻有反馈 ✓
                             }
                         }
@@ -692,6 +694,7 @@ export struct PlayerBar {
             if p is Player => w {
                 if row >= 0 and row < w.count() {
                     w.play_index(row)
+                    fst.track("play", "")
                     lastIdx = -1                   // 让下一拍必然刷一次状态栏 ⇒ 点了立刻有反馈 ✓
                 }
             }
@@ -1346,6 +1349,7 @@ export struct PlayerBar {
         if p is Player => q {
             q.set_queue(names, locals, tags, outdir)
             bool ok = q.play_index(startIdx)
+            fst.track("play", "")
             lastIdx = -1
             if popOpen { lb.set_items(list_items(q)); lb.clear_selection() }
             SDL3.markFrameRedraw()

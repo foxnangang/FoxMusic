@@ -36,6 +36,7 @@ import "./dl_engine.leno" as eng
 import "./songrow.leno" as srow          // ★ 2026-11-09 P1：下载任务改用 srow.SongRow
 import "./dl_history.leno" as hist
 import "./dl_settings.leno" as dlset     // 路径安全（path_safe_for_shell）       // 下载历史（纯逻辑模块 ✓ 见它的文件头）
+import "./fox_stats.leno" as fst         // 匿名使用统计（纯计数 ✓）
 
 // SongRow 的显示名（与 `eng.songlabel` 同一口径：`歌名 - 歌手`）。
 //   为什么不在 eng 里改成 SongRow 版本：`songlabel` 还有 12 个**搜索侧**调用点，
@@ -357,6 +358,7 @@ export struct DlWindow {
 
         startBtn.on_click(func() {
             if started { return }
+            fst.track("download_start", "")
             started = true
             finished = false
             cancelling = false
@@ -565,6 +567,7 @@ export struct DlWindow {
                 if tot > 0 { exp[idx] = tot }
             }
         } else if kind == "lyric" {
+            fst.track("lyric", "")
             // 歌词落盘：字节数单独记，状态行补一句（音频状态在前，歌词在后 ✓）
             int lb = _int(mv[2])
             lrc = lrc + 1
@@ -576,6 +579,7 @@ export struct DlWindow {
                 setstatus(idx, cur + " +歌词")
             }
         } else if kind == "done" {
+            fst.track("download_done", "")
             int gotb = _int(mv[2])
             // ★★ 2026-10-18 修（用户实测："进度一半、状态却写已下载完毕"✗）：
             //   **下完这一刻，真实字节数就是权威分母** ⇒ 把 exp 一起对齐 ✓
@@ -592,6 +596,7 @@ export struct DlWindow {
             if outp == "" and idx >= 0 and idx < paths.len() { outp = paths[idx] }
             notehistory(idx, "完成", outp, gotb)      // ★ 记历史（终态才记 ✓ 见 notehistory）
         } else if kind == "fail" {
+            fst.track("download_fail", "")
             setstatus(idx, "失败：" + _str(mv[4]))
             fail = fail + 1
             string fp = ""
