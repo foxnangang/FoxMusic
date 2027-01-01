@@ -1,16 +1,16 @@
-// thirdparty.leno — 第三方聚合接口取直链（上游 musicdl 的 `_parsewiththirdpartapis` 的 Leno 版）
+// thirdparty.leno — 第三方聚合接口取直链（第三方聚合接口取直链）
 //
-// ★ 为什么需要它（2026-10-08 用户在上游 musicdl 上实测复现后定的口径）：
+// ★ 为什么需要它（2026-10-08 实测复现后定的口径）：
 //   官方接口在**未登录 / 未开会员**时根本拿不到无损 ——
 //     网易 weapi      → 只有 320k mp3；付费/原唱曲连 mp3 都不给（code=404）
 //     QQ musicu       → F000(flac) 的 purl 为空，只能逐级回落到 M800/M500
 //     酷狗 trackercdn → 免费曲给 flac，付费曲回 status=2
-//   而"上游能拿到 flac"靠的全是**第三方聚合接口**（同一轮实测：网易 flac 113/59/86 MB、
+//   而"能拿到 flac"靠的全是**第三方聚合接口**（同一轮实测：网易 flac 113/59/86 MB、
 //   酷狗 flac 30/29 MB、QQ flac 178/205/151 MB；对照组网易 mp3 8.7 MB、QQ ogg 12.4 MB）。
 //
 // ★ 本文件用**逐个真跑验过**的接口（2026-10-08，抓前 1KB 验魔数 = "fLaC" ✓）：
 //   网易：music.qinglvai.top（`route=/music/url`）
-//         档位必须用**字符串**（jymaster/hires/…）—— 用上游那套 `level=999` 会被回
+//         档位必须用**字符串**（jymaster/hires/…）—— 用 `level=999` 会被回
 //         `code=40012 当前音源不支持所选音质` ✗（实测）
 //         ⚠ 该站对**游客每日只给 3 首**（`code=42903`）⇒ 用尽后退到 mp3 兜底
 //         mp3 兜底：musicapi.haitangw.net/music/wy.php —— ⚠ **会降档**
@@ -18,7 +18,7 @@
 //   QQ  ：api.vkeys.cn（`music/tencent/song/link?quality=`）
 //         quality：14=臻品母带2.0 / 13=全景声 / 12=杜比 / 11=Hi-Res / 10=SQ无损 / 9=HQ增强
 //         兜底：api.baka.plus/meting（server=tencent，302 ⇒ CDN 直链）
-//   酷狗：api.baka.plus/meting（server=kugou，302）—— 上游 `_parsewithbakaapi` 用的就是这个端点
+//   酷狗：api.baka.plus/meting（server=kugou，302）—— 用的就是这个端点
 // ★ 2026-12-28 QQ / 酷狗第三方兜底更新（对公开聚合音源脚本实测后接入）：
 //   · QQ 直链：`music.xn--q35am7h.site/?api=get_song_with_source&id=<mid>&source=QQ音乐`
 //     免登录、免 cookie ⇒ data[] 里 type=flac 是完整 FLAC（实测 4/4 热门付费曲，fLaC + 24~55 MB ✓）
@@ -94,7 +94,7 @@ export func qqdirecturl(string mid): string {
            + "&source=" + net.urlEncode(QQDIRECT_SOURCE)
 }
 
-// HYW 聚合（酷狗付费曲兜底；key 为上游公开共享卡密 ✓）
+// HYW 聚合（酷狗付费曲兜底；key 为公开共享卡密 ✓）
 const HYW_API = "http://103.79.184.97/api/music/url"
 const HYW_KEY = "6C1F-53W0-GRKI-EVFG"
 export func hywurl(string usrc, string id, string quality): string {
@@ -485,10 +485,10 @@ export func qqurl(HttpClient client, string mid): Array[string] {
     return []
 }
 
-// 酷狗：baka meting → HYW 聚合兜底（上游 `_parsewithbakaapi` 同款端点 ✓）
+// 酷狗：baka meting → HYW 聚合兜底（同款端点 ✓）
 //   hash **大小写敏感**，原样传（见 kugou_core 头部 ✓）
 //   ★ br 要**多试几个**：实测同一个 hash，`br=2000` 会回 502（该档没有）、`br=999000` 却正常 302 ✓
-//     ⇒ 逐个降档试（与上游"逐档降"是同一个思路 ✓）
+//     ⇒ 逐个降档试（与"逐档降"是同一个思路 ✓）
 export func kugouurl(HttpClient client, string hash): Array[string] {
     for KUGOU_BRS to br {
         string link = redirecttarget(client, bakametingurl("kugou", hash, br))

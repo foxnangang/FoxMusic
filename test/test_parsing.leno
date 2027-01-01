@@ -96,7 +96,7 @@ main() {
     check("parse_millis 小数 -> 失败", parsing.parse_millis("15.0").isErr())
 
     // ---- parse_word_span：Result[WordSpan{start, dur}] ----
-    //   ★ 2026-12-02 口径变更（移植自 Aria 56c9d6c）：`<x,y>` 是**编码值**，不是毫秒
+    //   ★ 2026-12-02 口径变更：`<x,y>` 是**编码值**，不是毫秒
     //     默认标度 a=b=1 ⇒ 起点 |x+y|/2 ms、时长 |x−y|/2 ms
     WordScale sc1 = new WordScale()
     Result[WordSpan] w1 = parsing.parse_word_span("1000,500", sc1)

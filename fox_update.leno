@@ -3,10 +3,10 @@
 //
 // 结构：纯逻辑（版本比较 / digest 规范化 / 文件哈希）可离线单测；网络与状态机在下面。
 // 流程：
-//   ① 启动静默检查 / 设置里手动检查：GET GitHub releases/latest，比较 tag 与当前版本
+//   ① 启动静默检查 / 设置里手动检查：GET 自有服务器 /api/version，比较 tag 与当前版本
 //   ② 有新版本 → ST_FOUND（设置浮层按钮可点「立即更新」，主界面弹「立即更新 / 稍后」）
 //   ③ 下载：分片 Range（每片 1MB，带进度）到 %LOCALAPPDATA%\FoxMusic\update\FoxMusic-<tag>.exe
-//   ④ 校验：文件大小 + SHA-256（GitHub API 的 assets[].digest）不符直接删除并报错
+//   ④ 校验：文件大小 + SHA-256（接口的 sha256 字段）不符直接删除并报错
 //   ⑤ 应用：把随包资源 updater/updater.ps1 + launch.vbs 写到更新目录，后台启动 wscript
 //      （隐藏窗口）→ 调用方保存设置并退出 → 脚本等进程退出 → 替换 exe → 启动新版 → 失败回滚
 //   ⑥ 新版启动时 `consume_result()` 读取更新结果并在状态栏提示
@@ -33,8 +33,7 @@ export const ST_ERROR = 6
 export const ST_DLFAIL = 7
 
 const UPD_CHUNK = 1048576            // 1MB 一片（与下载引擎同粒度）
-const UPD_API = "https://api.github.com/repos/foxnangang/FoxMusic/releases/latest"
-const UPD_ASSET = "FoxMusic.exe"
+const UPD_API = "https://foxmusic.foxnan.com/api/version"
 
 // ==================== 模块状态（主线程读写；后台线程只发消息 ✓）====================
 int gState = ST_IDLE
@@ -153,7 +152,7 @@ export func target_exe(): string {
 
 // ==================== 后台线程 ====================
 
-// 检查更新：GET releases/latest → 解析 tag / 资产 → 经通道回传
+// 检查更新：GET /api/version → 解析版本与安装包 → 经通道回传
 func check_worker(any ch, string cur): bool {
     try {
         HttpClient client = net.createClient()
@@ -167,7 +166,7 @@ func check_worker(any ch, string cur): bool {
         client.setUserAgent("FoxMusic-UpdateCheck")
         Response resp = client.get(UPD_API)
         if not resp.ok() {
-            sendmsg(ch, ["err", "无法访问 GitHub（HTTP " + _str(resp.statusCode) + "）"])
+            sendmsg(ch, ["err", "无法访问更新服务器（HTTP " + _str(resp.statusCode) + "）"])
             return false
         }
         var j = jsons.decode(resp.body) as Dict[string, any]
@@ -175,7 +174,7 @@ func check_worker(any ch, string cur): bool {
             sendmsg(ch, ["err", "返回内容无法解析"])
             return false
         }
-        string tag = jsons.get_str(j, "tag_name", "")
+        string tag = jsons.get_str(j, "tag", "")
         if tag == "" {
             sendmsg(ch, ["err", "未找到版本号"])
             return false
@@ -184,27 +183,11 @@ func check_worker(any ch, string cur): bool {
             sendmsg(ch, ["none", tag])
             return true
         }
-        string url = ""
-        string sha = ""
-        int size = 0
-        var assets = jsons.get_obj(j, "assets")
-        if assets is Array => arr {
-            int i = 0
-            while i < arr.len() {
-                var one = arr[i] as Dict[string, any]
-                if one != null {
-                    string nm = jsons.get_str(one, "name", "")
-                    if nm == UPD_ASSET {
-                        url = jsons.get_str(one, "browser_download_url", "")
-                        size = jsons.get_int(one, "size", 0)
-                        sha = clean_digest(jsons.get_str(one, "digest", ""))
-                    }
-                }
-                i = i + 1
-            }
-        }
+        string url = jsons.get_str(j, "url", "")
+        string sha = strings.to_lower(strings.trim(jsons.get_str(j, "sha256", "")))
+        int size = jsons.get_int(j, "size", 0)
         if url == "" {
-            sendmsg(ch, ["err", "新版本未附带 Windows 程序（" + UPD_ASSET + "）"])
+            sendmsg(ch, ["err", "新版本未附带安装包地址"])
             return true
         }
         sendmsg(ch, ["ok", tag, _str(size), sha, url])
@@ -217,7 +200,7 @@ func check_worker(any ch, string cur): bool {
 // 下载更新包：分片 Range 追加写盘 → 大小 / SHA-256 校验 → 回传 done / fail
 //   ⚠ 整包**只开一个写句柄**（"ab" 保持到结束）——早先每片 open("ab") 再关，实测偶发
 //     「无法打开文件」（文件长到 12MB 时被杀软/索引器扫到占用 ⇒ 重开失败）；一次打开写完最稳 ✓
-//   ⚠ 2026-12-26：GitHub 下载在国内常中途断流（单片只回几百 KB 就结束）。
+//   ⚠ 2026-12-26：境外源下载在国内常中途断流（单片只回几百 KB 就结束）；自有服务器同样可能断流 ⇒ 续传逻辑保留。
 //     短片不再当作结束，而是追加后从新偏移继续请求（断点续传）；连续 8 次无进展才判失败 ✓
 func download_worker(any ch, string url, string outpath, string expectSha, int expectSize): bool {
     var fh = null
@@ -540,5 +523,5 @@ export func consume_result(): string {
     if txt.len() >= 5 and txt.slice(0, 4) == "fail:" {
         detail = txt.slice(5, txt.len())
     }
-    return "上次自动更新没有完成（" + detail + "），已保留原版本；可到 GitHub Releases 手动下载新版"
+    return "上次自动更新没有完成（" + detail + "），已保留原版本；可到官网 foxmusic.foxnan.com 手动下载新版"
 }

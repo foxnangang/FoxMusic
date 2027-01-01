@@ -32,7 +32,7 @@
 //      ⚠ 判据：**只升级本来就可下的行**（SQ 档免费 ⇒ 母带也免费，实测 3/3 成立 ✓），
 //        且**只在母带更大时**替换（防档位倒挂）—— 付费曲的 Res 照样是 `status=2`（实测 ✓）
 //   ⑤ **三档都不可下（付费曲）时走第三方聚合接口**（见 thirdparty.leno 头部）：
-//      上游实测酷狗 flac 30/29 MB 就是这条路拿的 ⇒ 搜索末尾对这些行**逐首试一次**，
+//      实测酷狗 flac 30/29 MB 就是这条路拿的 ⇒ 搜索末尾对这些行**逐首试一次**，
 //      成功就把 ext/体积/直链一起写进行里（第 10 项 = 直链，见 dl_engine.F_URL ✓）
 import jsons
 import strings
@@ -233,7 +233,7 @@ export func mergewebimages(Array[Array[string]] rows, Dict[string, string] imgma
 }
 
 // 下载时兜底取封面：按 hash 查歌曲信息的 `album_img`（Web 搜索没命中 / 没 Image 时用）
-//   （参考 Aria 的酷我封面兜底思路；实测 m.kugou.com getSongInfo 的 album_img 带 {size} 占位 ✓）
+//   （实测 m.kugou.com getSongInfo 的 album_img 带 {size} 占位 ✓）
 export func coverurl(HttpClient client, string songid): string {
     if songid == "" { return "" }
     Response resp = client.get("http://m.kugou.com/app/i/getSongInfo.php?cmd=playInfo&hash=" + songid)

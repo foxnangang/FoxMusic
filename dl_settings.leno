@@ -266,3 +266,11 @@ export func save(DlSettings s): bool {
     }
     return true
 }
+
+// shell 命令路径安全：含双引号 / 换行的路径一律拒绝（Windows 文件名本就不能含双引号 ⇒ 不误伤）
+export func path_safe_for_shell(string path): bool {
+    if path.has("\"") { return false }
+    if path.has("\n") { return false }
+    if path.has("\r") { return false }
+    return true
+}

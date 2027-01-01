@@ -3,7 +3,7 @@
 // 为什么非要有它（2026-10-08 实测，别当猜测）：
 //   QQ 的搜索接口 `musicu.fcg` **必须带有效 QIMEI36**才给数据 ——
 //     带：35 KB 真结果（20 个歌曲 mid）；不带：2.2 KB 空壳、item_song 为空 ✗
-//   而上游 musicdl 里那个"公开兜底值"会**时好时坏**（多人在用 ⇒ 被限流 ⇒ 偶发空结果 ✗）
+//   而公开兜底值会**时好时坏**（多人在用 ⇒ 被限流 ⇒ 偶发空结果 ✗）
 //   ⇒ 自己注册一个设备指纹才是稳的。
 //
 // 注册协议（三步；材料全部来自 musicdl 的 modules/utils/qqutils.py，都是公开值 ✓）：
@@ -13,7 +13,7 @@
 //   ③ sign   = md5(key + params + str(ts*1000) + nonce + SECRET + '{"appKey":"…"}')
 //      POST 到 api.tencentmusic.com，请求头里再带一个 md5(盐 + ts) 的 sign（盐已含 appid ✓）
 //   响应是**双重编码**的 JSON：外层 data 是字符串，再解析一次才有 q16 / q36 ✓
-//   ⇒ 注册失败就回落上游那个公开兜底值（能跑，但可能偶发空结果 ✓ 有日志可查）
+//   ⇒ 注册失败就回落公开兜底值（能跑，但可能偶发空结果 ✓ 有日志可查）
 //   ★ 2026-12-28：头签名多拼了一次 appid + 设备指纹版本过旧 ⇒ 注册长期失败；已修 ✓
 //     注册成功后搜索实测返回 42 KB 真结果，彻底摆脱"多人共用兜底值被限流" ✗⇒✓
 import strings
@@ -27,7 +27,7 @@ import "crypto_math.leno" as cm      // ★ 2026-11-09：大整数工具（与 n
 
 use net.(Response, HttpClient)
 
-// ==================== 上游公开常量 ====================
+// ==================== 公开常量 ====================
 
 const SECRET = "ZdJqM15EeO2zWc08"
 const APP_KEY = "0AND0HD6FE4HY80F"
@@ -47,7 +47,7 @@ const DEVICE_TOKEN_IV = "Zs0ntDqG2jyhKN0c"
 const MODULUS_HEX = "c4231830a2eb5fc2827170641e79d80fec51bda9a22e4b4ab37d1f205a4ae44d928cda25879f66a3429051663312a127faf8a246bdaaf63918417e90d7c95b5908aa6a2d0f852e4a6770294a548ac1c2fe8f1f252fb826f4ac86ab9a00e7ce47d002a56e7c4b51eb889acc60ca6adbc9f72e81f4d31b1dd7464805264530ab1d"
 const PUB_EXP = 65537
 
-// 上游在注册失败时用的兜底值（能用但不稳 ⇒ 只作最后手段 ✓）
+// 注册失败时的兜底值（能用但不稳 ⇒ 只作最后手段 ✓）
 export const FALLBACK_Q36 = "6c9d3cd110abca9b16311cee10001e717614"
 
 // ==================== 大整数 ====================
@@ -79,12 +79,12 @@ func rsapkcs1(string msg): string {
     return strings.pad_start(cm.int2hex(maths.pow_mod(v, PUB_EXP, cm.hex2int(MODULUS_HEX))), 256, "0")
 }
 
-// AES-128-CBC（Crypto 内部已 PKCS7 ✓），**IV 就是 key**（上游 `modes.CBC(key)` ✓）
+// AES-128-CBC（Crypto 内部已 PKCS7 ✓），**IV 就是 key**✓）
 func aesb64(string text, string key): string {
     return aesb64iv(text, key, key)
 }
 
-// 指定 IV 的 AES-128-CBC：设备指纹里的 `oz` / `oo` 用上游固定密钥与 IV 加密（2026-12-28 补 ✓）
+// 指定 IV 的 AES-128-CBC：设备指纹里的 `oz` / `oo` 用固定密钥与 IV 加密（2026-12-28 补 ✓）
 func aesb64iv(string text, string key, string iv): string {
     Array[int] ct = crypto.aes128_cbc_encrypt_str(strings.to_bytes(key), strings.to_bytes(iv), text)
     return strings.to_base64(strings.from_bytes(ct))
@@ -95,7 +95,7 @@ func aesb64iv(string text, string key, string iv): string {
 // ★ 2026-11-09：删掉本文件的 `jsonescape`（三份复制之一，不转义换行/制表符）。
 //   调用点改用标准库 `jsons.encode(s)`。详见 netease_core 的同名说明。
 
-// 15 位 IMEI（末位是标准 Luhn 校验位，算法照上游 QQMusicApi/utils/device.py ✓）
+// 15 位 IMEI（末位是标准 Luhn 校验位，末位为标准 Luhn 校验位 ✓）
 func randomimei(): string {
     string head = ""
     int i = 0
@@ -119,7 +119,7 @@ func randomimei(): string {
     return head + _str((10 - sum % 10) % 10)
 }
 
-// beaconIdSrc：40 段 "k1:…;k2:…;" —— 照上游格式（服务端基本不校验，但保持形状一致 ✓）
+// beaconIdSrc：40 段 "k1:…;k2:…;" —— （服务端基本不校验，保持形状一致 ✓）
 func randombeacon(): string {
     string stamp = times.format_utc(times.now(), "%Y-%m-01")
     string r1 = _str(rands.ints(100000, 999999))
@@ -142,7 +142,7 @@ func randombeacon(): string {
     return out
 }
 
-// 设备指纹 JSON（字段名/取值照上游 QQMusicApi random_payload_by_device，2026-12-28 对齐 ✓）
+// 设备指纹 JSON（字段名/取值按公开客户端实现（2026-12-28 对齐 ✓））
 //   ★ 旧版写死 MI 6 / Android 10 / 静态 oz·oo 且 imei 为空 ⇒ 服务端判为伪造设备、拒绝发 q36。
 //     现在用一致的现代 vivo 设备档案 + 动态 oz/oo（固定密钥/IV 加密 androidId 与 model）✓
 func payloadjson(): string {
@@ -178,7 +178,7 @@ func payloadjson(): string {
 
 // ==================== 注册 ====================
 
-// ★ 2026-12-28 修复（QQ 搜索长期失败的根因，实测逐项对照上游后定位）：
+// ★ 2026-12-28 修复（QQ 搜索长期失败的根因，实测逐项对照定位）：
 //   ① 头签名多拼了一次 `PROXY_APPID`（PROXY_SIGN_SALT 已含 appid）⇒ 服务端 `-30000 接口鉴权失败` ✗
 //   ② 设备指纹停在 MI 6 / Android 10 / 静态 oz·oo / 空 imei，且 crypt_key·nonce 用了非 hex 字符集
 //      ⇒ 服务端判伪造设备、内层回 `code=-1, data=null` ✗

@@ -354,11 +354,12 @@ export struct PlayerBar {
 
             // 右：循环 / 音量 / 重扫 / **列表（最右，与酷狗一致 ✓）**
             var right = SDL3.createHBox({h: BAR_H, pad_x: 0, pad_y: 0, spacing: 6})
-            btnLoop = icon_btn("loop_all", "循环：关 / 列表 / 单曲（点一下切一档）", 32.0, 26.0)
+            btnLoop = icon_btn("loop_all", "循环：关 / 列表 / 单曲 / 随机（点一下切一档）", 32.0, 26.0)
             btnLoop.on_click(func() {
                 if p is Player => w {
                     if w.loopMode == pl.LOOP_OFF { w.loopMode = pl.LOOP_ALL }
                     eif w.loopMode == pl.LOOP_ALL { w.loopMode = pl.LOOP_ONE }
+                    eif w.loopMode == pl.LOOP_ONE { w.loopMode = pl.LOOP_SHUFFLE }
                     else { w.loopMode = pl.LOOP_OFF }
                 }
                 notify_state()          // ★ 用户换了循环档 ⇒ 让宿主记住（见 set_on_state_change ✓）
@@ -1176,6 +1177,9 @@ export struct PlayerBar {
             if q.loopMode == pl.LOOP_ONE {
                 btnLoop.set_image(icon_path("loop_one"))
                 btnLoop.set_bg_color(#E8F0FEFF)          // 激活态：比页面深一档 ✓
+            } eif q.loopMode == pl.LOOP_SHUFFLE {
+                btnLoop.set_image(icon_path("loop_shuffle"))
+                btnLoop.set_bg_color(#E8F0FEFF)          // 激活态：比页面深一档 ✓
             } eif q.loopMode == pl.LOOP_ALL {
                 btnLoop.set_image(icon_path("loop_all"))
                 btnLoop.set_bg_color(#E8F0FEFF)          // 同上 ✓
@@ -1310,7 +1314,7 @@ export struct PlayerBar {
         volLbl.set_text(_str(v) + "%")
     }
 
-    // 循环档（0=关 / 1=列表 / 2=单曲 —— 与 player.leno 的 LOOP_* 同一套数 ✓）
+    // 循环档（0=关 / 1=列表 / 2=单曲 / 3=随机 —— 与 player.leno 的 LOOP_* 同一套数 ✓）
     func loop_mode(): int {
         if p is Player => q { return q.loopMode }
         return 1
@@ -1332,7 +1336,7 @@ export struct PlayerBar {
         if p is Player => q { q.close() }
     }
 
-    // ==================== ★ 边下边播的转发（2026-10-09，移植自参考实现 ✓）====================
+    // ==================== ★ 边下边播的转发（2026-10-09）====================
     //   本文件的纪律：**宿主只碰 PlayerBar**（见 shutdown / set_dl_progress ✓）⇒ 播放入队与那条
     //   "播放器求宿主下载"的回路上，也一律由这里转给 Player ✓
     //   （宿主每 120ms 走一遍：take_stream_request -> startStreamFor -> pollStreams -> 这里的回灌方法 ✓）

@@ -20,7 +20,7 @@ const RAW_QINGLVAI_OK = "{\"code\":0,\"message\":\"ok\",\"data\":{\"song\":{\"id
 // ② 网易 qinglvai **游客配额用尽**（当天第 4 首起）
 const RAW_QINGLVAI_QUOTA = "{\"code\":42903,\"message\":\"游客每日最多试听 3 首，注册登录可解锁更多次数\",\"data\":null,\"request_id\":\"da4cad9f5b7b0e3308916f6a65a48f1e\"}"
 
-// ③ 网易 qinglvai **档位名不对**（上游那套 `level=999` 就会撞这条 ⇒ 本实现必须用字符串档位 ✓）
+// ③ 网易 qinglvai **档位名不对**（`level=999` 会撞这条 ⇒ 必须用字符串档位 ✓）
 const RAW_QINGLVAI_BADLEVEL = "{\"code\":40012,\"message\":\"当前音源不支持所选音质\",\"data\":null,\"request_id\":\"170e5b544939eae4b4c735f6b92876d6\"}"
 
 // ④ QQ vkeys 成功（mid=0039MnYb0qxYhV，quality=14 = 臻品母带2.0；5.5 Mbps ⇒ 178 MB 那一档 ✓）

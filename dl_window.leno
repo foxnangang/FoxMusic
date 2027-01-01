@@ -34,7 +34,8 @@ import "Sys" as Sys
 import times
 import "./dl_engine.leno" as eng
 import "./songrow.leno" as srow          // ★ 2026-11-09 P1：下载任务改用 srow.SongRow
-import "./dl_history.leno" as hist       // 下载历史（纯逻辑模块 ✓ 见它的文件头）
+import "./dl_history.leno" as hist
+import "./dl_settings.leno" as dlset     // 路径安全（path_safe_for_shell）       // 下载历史（纯逻辑模块 ✓ 见它的文件头）
 
 // SongRow 的显示名（与 `eng.songlabel` 同一口径：`歌名 - 歌手`）。
 //   为什么不在 eng 里改成 SongRow 版本：`songlabel` 还有 12 个**搜索侧**调用点，
@@ -74,6 +75,7 @@ export func pct_of(int g, int e, string st, bool lyriconly): int {
 //   · 定位文件：Sys.revealInFolder 走 explorer /select（_exec 会等 300ms+）=> 放后台线程不卡 UI ✓
 export func reveal(string path): bool {
     if path == "" { return false }
+    if not dlset.path_safe_for_shell(path) { return false }
     if not files.exists(path) { return false }
     thr.start(func() { Sys.revealInFolder(path) })
     return true
@@ -81,6 +83,7 @@ export func reveal(string path): bool {
 
 export func openfolder(string path): bool {
     if path == "" { return false }
+    if not dlset.path_safe_for_shell(path) { return false }
     if not dirs.exists(path) {
         try {
             dirs.mkdir_p(path)

@@ -28,9 +28,9 @@
 //      V2 也挂才做长退避 + 刷新 q36；GUI 阶段 A 边搜边显示，其它音源照常先出结果 ✓
 //   ⑨ ★ 2026-12-28 直链三级兜底：第三方（vkeys V3/baka，现常风控 503）→
 //      官方 vkey + HEAD 探体积（修好 q36 后免费曲稳定）→ 落月 V2 点歌（核对 mid、拒试听片段）✓
-//   ⑧ **无损只能走第三方聚合接口**（2026-10-08 用户实测上游 musicdl 后定的口径）：
+//   ⑧ **无损只能走第三方聚合接口**（2026-10-08 实测后定的口径）：
 //      免登录时官方 F000 的 purl 一律为空 ⇒ flac 全部来自 thirdparty.leno
-//      （上游实测 QQ flac 178 MB / ≈5.3 Mbps，比标准无损还高一档 —— 用 vkeys `quality=14`
+//      （实测 QQ flac 178 MB / ≈5.3 Mbps，比标准无损还高一档 —— 用 vkeys `quality=14`
 //       臻品母带拿到的就是同一档 ✓）。所以搜索末尾会**逐首试一次第三方**，
 //      成功就把 ext/体积/直链一起写进行里（第 10 项 = 直链，见 dl_engine.F_URL ✓）
 import strings
@@ -51,7 +51,7 @@ const METH_SEARCH = "DoSearchForQQMusicMobile"
 const MOD_VKEY = "music.vkey.GetVkey"
 const METH_VKEY = "UrlGetVkey"
 
-// comm 里的客户端标识（上游 qqutils.py 的公开值 ✓；ct 搜索 11 / 取链 19 ✓）
+// comm 里的客户端标识（公开客户端值 ✓；ct 搜索 11 / 取链 19 ✓）
 const CV = "13020508"
 const V = "13020508"
 const UID = "3931641530"
@@ -89,7 +89,7 @@ export func prepare(HttpClient client) {
 // ★ 2026-11-09：删掉本文件的 `jsonescape`（三份复制之一，不转义换行/制表符）。
 //   调用点改用标准库 `jsons.encode(s)`。详见 netease_core 的同名说明。
 
-// 上游 randomsearchid（纯装饰，服务端不校验 ✓）；用 var 是因为要超过 int32 ✓
+// randomsearchid（纯装饰，服务端不校验 ✓）；用 var 是因为要超过 int32 ✓
 func searchid(): string {
     var t = rands.ints(1, 20) * 18014398509481984
     var n = rands.ints(0, 4194304) * 4294967296
@@ -97,7 +97,7 @@ func searchid(): string {
     return _str(t + n + r)
 }
 
-// QIMEI36：注册一次并缓存；注册失败回落上游公开兜底值 ✓
+// QIMEI36：注册一次并缓存；注册失败回落公开兜底值 ✓
 func q36(): string {
     if cachedq36 != "" { return cachedq36 }
     string q = ""

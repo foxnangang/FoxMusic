@@ -38,7 +38,7 @@ if ($ToolExe -eq '') {
     }
 }
 if (-not (Test-Path $ToolExe)) {
-    Fail "找不到 leno.exe：请传 -LenoExe、设 LENO_EXE，或把 LenoLang v0.5.1 解压到项目上一级 toolchain\ide\leno\"
+    Fail "找不到 leno.exe：请传 -LenoExe、设 LENO_EXE，或把运行时工具链 v0.5.1 解压到项目上一级 toolchain\ide\leno\"
 }
 $lenoExe = $ToolExe
 

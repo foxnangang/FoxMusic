@@ -4,6 +4,7 @@
 import dirs
 import files
 import strings
+import rands
 import "Music" as audio
 import "./parsing.leno" as parsing
 use audio.Sound
@@ -187,7 +188,7 @@ export func word_count_at(Lrc l, int i): int {
 // 一行 ⇒ 往 out 里加 0..N 条（元信息/空行 ⇒ 0 条 ✓）
 //   ★ 2026-10-08：同时认**逐字标签** `<起点,时长>`（酷我 `lrcx=1` 那种 ✓）：
 //     标签剥掉（文本照常显示 ✓）、每个字的起点收进 `wt_*` ✓ ⇒ 卡拉OK式真同步 ✓
-//   ⚠ `<0,0>` 打头的行 = **译文行**（上游要"并"到上一句 ✓）⇒ 不加新行、把文字接到上一句尾 ✓
+//   ⚠ `<0,0>` 打头的行 = **译文行**（译文行按"并"处理 ✓）⇒ 不加新行、把文字接到上一句尾 ✓
 //   ⚠ 时间戳是毫秒且偶尔会写成"相对本句"的 ⇒ 明显小于本句起点时按相对处理（加回本句起点 ✓）
 //   ★ 2026-12-02：逐字标度 `sc` 由 lrc_from_text 从整份 `[kuwo:N]` 读好传进来 ✓
 func lrc_add_line(string line, Lrc out, WordScale sc) {
@@ -248,7 +249,7 @@ func lrc_add_line(string line, Lrc out, WordScale sc) {
     }
     text = text.trim()
     if text == "" { return }                             // 剥完没字 ⇒ 不要 ✓
-    // ---- 译文行：接到上一句尾（不加新行 ✓ 就是上游那个"并" ✓）----
+    // ---- 译文行：接到上一句尾（不加新行 ✓）----
     if zeroLead and out.secs.len() > 0 {
         int lastIdx = out.secs.len() - 1
         out.texts[lastIdx] = out.texts[lastIdx] + " " + text
@@ -558,6 +559,7 @@ export func lrc_index_at(Array[float] secs, float sec): int {
 export const LOOP_OFF = 0        // 放完列表就停
 export const LOOP_ALL = 1        // 放完回到第一首
 export const LOOP_ONE = 2        // 单曲循环
+export const LOOP_SHUFFLE = 3    // 随机：每轮洗牌不重复，上一首按历史回退
 
 // 等缓冲时的探测间隔（**拍**；主循环 120ms 一拍 ✓）—— 见 tick_wait
 //   ★ 2026-10-11：由 2 改成 **1**（= 每拍都探），见 tick_wait 的注释
@@ -565,7 +567,7 @@ const int WAIT_PROBE_TICKS = 1
 
 export struct Player {
     Array[string] list               // 播放列表（**文件全路径**，已按文件名排序 ✓）—— 宿主没喂队列时的老口径
-    // ===== ★ 播放队列（2026-10-09，移植自参考实现 ✓）=====
+    // ===== ★ 播放队列（2026-10-09）=====
     //   来源改成"**当前界面显示的那张表**"（搜索表 ✓）：三个数组**同长同序**，宿主一次喂进来 ✓
     //     `qName`  显示名（"歌名 - 歌手"，与表格 / 右键菜单同一口径 ✓ **未消毒**）
     //     `qLocal` 本地完整路径（"" = 还没下载 ⇒ 走**边下边播** ✓）
@@ -582,7 +584,11 @@ export struct Player {
     float volume = 0.8
     bool muted = false
     int loopMode = 1                 // LOOP_ALL（列表循环；字段默认值只能是字面量 ✗ ⇒ 不写常量名 ✓）
-                                     //   0=LOOP_OFF / 1=LOOP_ALL / 2=LOOP_ONE（见上面三个 export const ✓）
+                                     //   0=LOOP_OFF / 1=LOOP_ALL / 2=LOOP_ONE / 3=LOOP_SHUFFLE（见上面四个 export const ✓）
+    // ★ 2027-01-02：随机播放状态（每轮洗牌不重复 + 上一首按历史回退）
+    Array[int] shufPool = []         // 本轮还没播到的下标（已洗牌）
+    Array[int] shufHist = []         // 播过的历史（上一首回退用，上限 200）
+    bool shufBack = false            // true = 正在按历史回退（play_index 不要重复记历史）
     Sound? sound = null
     string err = ""                  // 最近一次失败原因（无声卡 / 文件坏 ⇒ 界面要能说清 ✓）
     int endedCount = 0               // 自检计数：一共自动推进过几次 ✓
@@ -590,7 +596,7 @@ export struct Player {
     // ★ 2026-10-09：`previewing / previewName / previewPath`（"试听：拉前一段"那套）**已退役** ——
     //   双击/右键现在是"播放整表 + 边下边播"（见 play_index / set_queue ✓），不再有"插播试听"这种态 ✓
 
-    // ===== ★ 边下边播状态（2026-10-09，移植自参考实现 ✓）=====
+    // ===== ★ 边下边播状态（2026-10-09）=====
     //   思路：宿主把整首**顺序追加写**到目标文件（我们 dl_engine 本来就是这个口径 ✓），
     //     播放器直接播这个"边下边长大的文件"：
     //       · 播到**已下边界**（`isAtEnd()` 但整首还没下完）⇒ 先停下，约每 1 秒探一次；缓冲长了一格
@@ -724,7 +730,7 @@ export struct Player {
     // 是不是音频：按扩展名（**大小写都认** ✓）
     //   ⚠ 写成显式大小写表：这里不去依赖 `strings.lower` 的可用性（少一个踩坑点 ✓）
     func is_audio(string name): bool {
-        // ★ 未下完的半截文件带 `@` 前缀 ⇒ **不是**能播的成品（扫目录时不该列出来 ✓ 对齐二创 ✓）
+        // ★ 未下完的半截文件带 `@` 前缀 ⇒ **不是**能播的成品（扫目录时不该列出来 ✓）
         //   ⚠ 与 dl_engine 的 find_local / resolve_locals 同一口径：三处都排 `@` ✓
         if name.slice(0, 0) == "@" { return false }
         string e = dirs.extname(name)
@@ -881,12 +887,52 @@ export struct Player {
 
     // ==================== 播放规则（纯逻辑 ✓ 离线可测）====================
 
+    // ===== 随机播放（LOOP_SHUFFLE）辅助 =====
+    pri func shuf_hist_push(int i) {
+        if i < 0 { return }
+        if shufHist.len() > 0 and shufHist[shufHist.len() - 1] == i { return }
+        shufHist.add(i)
+        if shufHist.len() > 200 { shufHist.remove(0) }
+    }
+    pri func shuf_remove_pool(int i) {
+        for shufPool.len() to k {
+            if shufPool[k] == i { shufPool.remove(k); return }
+        }
+    }
+    pri func shuf_refill() {
+        int n = count()
+        Array[int] pool = []
+        for n to i { if i != index { pool.add(i) } }
+        Array[int] mixed = rands.shuffle(pool)   // 标准库洗牌（别手写 LCG ✓）
+        shufPool = mixed
+    }
+    pri func shuf_take_next(): int {
+        int n = count()
+        if n == 0 { return -1 }
+        while shufPool.len() > 0 {
+            int v = shufPool[shufPool.len() - 1]
+            if v < 0 or v >= n or (n > 1 and v == index) {
+                shufPool.remove(shufPool.len() - 1)
+                continue
+            }
+            break
+        }
+        if shufPool.len() == 0 {
+            shuf_refill()
+            if shufPool.len() == 0 { return if n == 1 then index else -1 }
+        }
+        int t = shufPool[shufPool.len() - 1]
+        shufPool.remove(shufPool.len() - 1)
+        return t
+    }
+
     // "这首放完之后，下一首该是谁"：给下标；**-1 = 该停**（列表放完了 ✓）
     //   LOOP_ONE ⇒ 还是自己 ✓ / LOOP_ALL ⇒ 回到 0 ✓ / LOOP_OFF ⇒ 到底 -1 ✓
     func next_index_on_end(): int {
         int n = count()                        // ★ 队列在用时就是队列长度（见 count ✓）
         if n == 0 { return -1 }
         if loopMode == LOOP_ONE { return index }
+        if loopMode == LOOP_SHUFFLE { return shuf_take_next() }
         int nxt = index + 1
         if nxt < n { return nxt }
         if loopMode == LOOP_ALL { return 0 }
@@ -897,6 +943,7 @@ export struct Player {
     func next_index(): int {
         int n = count()
         if n == 0 { return -1 }
+        if loopMode == LOOP_SHUFFLE { return shuf_take_next() }
         int nxt = index + 1
         if nxt >= n { nxt = if loopMode == LOOP_OFF then -1 else 0 }
         return nxt
@@ -905,6 +952,10 @@ export struct Player {
     func prev_index(): int {
         int n = count()
         if n == 0 { return -1 }
+        if loopMode == LOOP_SHUFFLE {
+            if shufHist.len() == 0 { return -1 }
+            return shufHist[shufHist.len() - 1]
+        }
         int p = index - 1
         if p < 0 { p = if loopMode == LOOP_OFF then -1 else n - 1 }
         return p
@@ -913,9 +964,18 @@ export struct Player {
     // ==================== 传输控制（要音频设备 ⇒ 离线只测"安全失败" ✓）====================
 
     func play_index(int i): bool {
-        // ★ 队列模式（2026-10-09，移植自参考实现 ✓）：播"当前界面那张表"的第 i 首
+        // ★ 队列模式（2026-10-09）：播"当前界面那张表"的第 i 首
         if has_queue() {
             if i < 0 or i >= qName.len() { return false }
+            // ★ 随机模式维护洗牌池与历史（回退时 shufBack=true 不重复记历史）
+            if loopMode == LOOP_SHUFFLE {
+                if shufBack {
+                    shuf_remove_pool(i)
+                } eif i != index {
+                    if index >= 0 { shuf_hist_push(index) }
+                    shuf_remove_pool(i)
+                }
+            }
             sound?.stop()                      // ★ 只停**不销毁**：销毁会让引擎引用归 0 ⇒ 切歌也要重开设备 ✗
             reset_stream()                     //   （见 swap_sound 的注释 ✓）
             index = i
@@ -1007,6 +1067,21 @@ export struct Player {
     }
 
     func prev(): bool {
+        if loopMode == LOOP_SHUFFLE {
+            int n = count()
+            if n == 0 { return false }
+            while shufHist.len() > 0 {
+                int t = shufHist[shufHist.len() - 1]
+                shufHist.remove(shufHist.len() - 1)
+                if t < 0 or t >= n or t == index { continue }
+                if index >= 0 { shufPool.add(index) }
+                shufBack = true
+                bool ok = play_index(t)
+                shufBack = false
+                return ok
+            }
+            return false
+        }
         int i = prev_index()
         if i < 0 { return false }
         return play_index(i)
@@ -1128,7 +1203,7 @@ export struct Player {
 
     // 当前这首该配哪个 .lrc（没在播 ⇒ "" ✓）
     func lrc_path(): string {
-        // ★ 队列模式（2026-10-09，移植自二创）：
+        // ★ 队列模式（2026-10-09）：
         //   ① 已下载的 ⇒ 按**本地路径**同名（strip_ext + ".lrc" ✓）
         //   ② 还没下载的（边下边播中）⇒ 按"输出目录 + 消毒基名 + .lrc"拼 —— 歌词常与音频同时落盘
         //      ⇒ 先"没有歌词"、一出现就补读 ✓（靠 ensure_lrc 的 mtime/size 判定发现 ✓）
@@ -1287,7 +1362,7 @@ export struct Player {
         return r
     }
 
-    // ==================== 边下边播（★ 2026-10-09，移植自参考实现 ✓）====================
+    // ==================== 边下边播（★ 2026-10-09）====================
     // 思路：宿主把整首**顺序追加写**到目标文件；播放器直接播这个"边下边长大的文件" ✓
     //   · 播到已下边界（`isAtEnd` 但整首没完）⇒ begin_wait 停下、约每 1 秒探一次 ⇒ 缓冲长了一格就
     //     resume_at 重建 Sound（从而读到新追加的数据 ✓）+ 跳回原处续播（界面无感 ✓）
@@ -1544,7 +1619,7 @@ export struct Player {
     // ==================== 推进（主循环 120ms 调一次 ✓）====================
 
     // 放完了 ⇒ 按循环模式往下走；该停就停 ✓
-    //   ★ 2026-10-09（移植自二创）：多两条"边下边播"的路 —— ① 等缓冲中走 tick_wait；
+    //   ★ 2026-10-09：多两条"边下边播"的路 —— ① 等缓冲中走 tick_wait；
     //     ② 播到"已下边界"变成等缓冲（那**不是**真的放完 ✓）
     func tick() {
         // ★ 等缓冲中 ⇒ 走等待循环（探测缓冲 ✓），不推进

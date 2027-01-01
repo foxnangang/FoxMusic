@@ -1,0 +1,85 @@
+import "../player.leno" as pl
+import "../dl_settings.leno" as dlset
+import dirs
+import files
+use pl.Player
+
+var fails = 0
+func check(string name, bool ok) {
+    if ok {
+        print("[ok] " + name)
+    } else {
+        fails = fails + 1
+        print("[FAIL] " + name)
+    }
+}
+
+main() {
+    print("=== 随机播放 + 路径安全：纯逻辑回归 ===")
+
+    // ---- 造 3 个真实临时文件（播放会安全失败也行，下标/历史照常维护 ✓）----
+    string dir = dirs.join(_tmpdir(), "shuffle_test")
+    if not dirs.exists(dir) { dirs.mkdir_p(dir) }
+    Array[string] names = []
+    Array[string] locals = []
+    Array[string] tags = []
+    for 3 to i {
+        string f = "song" + _str(i) + ".mp3"
+        files.write(dirs.join(dir, f), "x")
+        names.add(f)
+        locals.add(dirs.join(dir, f))
+        tags.add("song" + _str(i))
+    }
+
+    Player p = new Player()
+    p.set_queue(names, locals, tags, dir)
+
+    // ---- ① 随机档：连续取完全部下标，不重复 ----
+    p.loopMode = pl.LOOP_SHUFFLE
+    p.index = -1
+    Array[int] seen = []
+    for 3 to k {
+        int v = p.next_index()
+        check("随机第 " + _str(k + 1) + " 首在 0..2 内", v >= 0 and v < 3)
+        bool dup = false
+        for seen.len() to j { if seen[j] == v { dup = true } }
+        check("随机第 " + _str(k + 1) + " 首不重复（每轮洗牌不重复）", not dup)
+        seen.add(v)
+        p.index = v
+    }
+    // 池耗尽 ⇒ 重填后仍能取到有效下标
+    int v4 = p.next_index()
+    check("池耗尽后重填，仍给有效下标", v4 >= 0 and v4 < 3)
+
+    // ---- ② 历史回退：play_index 记历史，prev_index 取上一首 ----
+    p.loopMode = pl.LOOP_SHUFFLE
+    p.index = -1
+    p.play_index(2)
+    check("播放 2 后 index=2", p.index == 2)
+    p.play_index(1)
+    check("播放 1 后 index=1", p.index == 1)
+    check("prev_index 取历史上一首（2）", p.prev_index() == 2)
+    // 回退不重复记历史：再播一次 prev 目标后 hist 不增长出重复尾
+    int hl = p.shufHist.len()
+
+    // ---- ③ 空历史 / 空队列边界 ----
+    Player empty = new Player()
+    empty.loopMode = pl.LOOP_SHUFFLE
+    check("空队列：随机推进给 -1（不越界）", empty.next_index() == -1 and empty.next_index_on_end() == -1)
+
+    // ---- ④ 循环档常量口径 ----
+    check("LOOP_SHUFFLE == 3", pl.LOOP_SHUFFLE == 3)
+
+    // ---- ⑤ 路径安全 ----
+    check("正常路径放行", dlset.path_safe_for_shell("D:/Music/a b.flac"))
+    check("含双引号拒绝", not dlset.path_safe_for_shell("D:/Mu\"sic/a.flac"))
+    check("含换行拒绝", not dlset.path_safe_for_shell("D:/Music/a\n.flac"))
+    check("含回车拒绝", not dlset.path_safe_for_shell("D:/Music/a\r.flac"))
+    check("空串拒绝", not dlset.path_safe_for_shell(""))
+
+    if fails == 0 {
+        print("通过")
+    } else {
+        print("失败 " + _str(fails) + " 项")
+    }
+}

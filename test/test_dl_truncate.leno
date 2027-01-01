@@ -152,7 +152,7 @@ func stop_server(int port) {
 
 main() {
     print("=== dl_one 半截下载回归 ===")
-    string outdir = dirs.join(_tmpdir(), "lenomusic_dl_trunc_" + _str(times.ms()))
+    string outdir = dirs.join(_tmpdir(), "foxmusic_dl_trunc_" + _str(times.ms()))
     dirs.mkdir_p(outdir)
     string full = body()
 

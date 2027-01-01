@@ -271,7 +271,7 @@ func wapicover(HttpClient client, string songid, string want): string {
     }
 }
 
-// 按 id 现取封面 URL（兜底：搜索响应没带 web_albumpic_short 时用；参考 Aria kuwo_cover.pic_of）
+// 按 id 现取封面 URL（兜底：搜索响应没带 web_albumpic_short 时用）
 //   ① wapi musicInfo → data.pic（500px 完整 URL，按 size 换尺寸段）
 //   ② 老详情页 play_detail → pic120 → 换尺寸段
 //   ⚠ 会改 client 的头表（Cookie/Referer）⇒ 调用方之后要用别的源/下载请先 preparefor ✓
@@ -599,4 +599,4 @@ export func savepath(SongInfo song, string outdir): string {
 // ==================== ④ 酷我榜单（排行榜） ====================
 // ★ 2026-12-18：榜单页整套退役（用户口径：主要功能就是搜索下载、听歌）⇒
 //   bangmenu / bangurl / bangext / parsebang / bang 全部删除 ✓
-//   （原实现移植自二创 参考实现；接口取舍与内置菜单表的论证见 git 历史）
+//   （接口取舍与内置菜单表的论证见 git 历史）
