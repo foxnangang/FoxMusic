@@ -848,9 +848,12 @@ struct MusicDlApp {
         //     这张图是**深色** glyph，放浅灰标题栏上没问题 ✓（纯白的放上去会"消失" ✗ 前两个按钮
         //     当初就是因此改用内置矢量名的 ✓）
         string iconAbout = dirs.join(imgDir, "about.png")
+        // ★ 2027-01-02：设置图标换成自绘线性齿轮（原内置 "settings" 是像素风，观感粗糙 ✗）
+        //   图片路径图标按原色画（不吃 icon_color ✓）⇒ glyph 用近黑，与 about.png 同一套口径 ✓
+        string iconGear = dirs.join(imgDir, "gear.png")
         // 资源缺失时标题栏只会画个**小点、不报错** ⇒ 这里补一句明确警告（打包漏声明资源最常见 ✗）
         //   ⚠ 三个都查：少任何一个都会在界面上"少一块"，但**不会报错** ⇒ 只能靠这句提醒 ✓
-        Array[string] needIcons = [iconApp, rowIcon, iconAbout]
+        Array[string] needIcons = [iconApp, rowIcon, iconAbout, iconGear]
         bool iconsOk = true
         for needIcons to ic { if not files.exists(ic) { iconsOk = false } }
         if not iconsOk {
@@ -858,7 +861,7 @@ struct MusicDlApp {
         }
         if dlShot != "" { print("[foxmusic] 图标目录（自检）：" + imgDir + "\n") }
         titleBar = SDL3.createTitleBar({
-            title: "FoxMusic -安卿辰", h: 32, font_size: 14,
+            title: "FoxMusic v" + dlabout.APP_VERSION + " -安卿辰", h: 32, font_size: 14,
             // ★ 标题前的应用图标（2026-10-07 新增）：只有文字时标题前面空一块、观感差 ✗
             //   与文字**整体**居中/左对齐，尺寸比窗口按钮图标略大一点（18 vs 16 ✓）
             title_icon: iconApp, title_icon_size: 18,
@@ -877,7 +880,7 @@ struct MusicDlApp {
             close_hover_color: #FFE5E3FF,
             actions: [
                 {id: "download", icon: "download", tip: "下载勾选的歌（打开下载窗口；已开着就切到前台）"},
-                {id: "settings", icon: "settings", tip: "设置：并行下载线程数、默认是否带歌词"},
+                {id: "settings", icon: iconGear, tip: "设置：并行下载线程数、默认是否带歌词"},
                 // ★ 「关于」放**最后**（= 最靠内、紧挨设置 ✓ 用户 2026-10-09：放设置旁边 ✓）
                 //   ⚠ 这里是**图片路径**（不是内置矢量名）⇒ 按原色画、不吃 `icon_color`（见上面 iconAbout ✓）
                 {id: "about", icon: iconAbout, tip: "关于：版本 / 致谢 / 免责声明"}

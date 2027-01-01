@@ -12,7 +12,7 @@ import dirs
 use SDL3.(Window, OverlayDialog, VBox, ScrollView, Button)
 
 // 版本号：与 CLI 的 `foxmusic_cli.leno` 里那个 `VERSION` **同一口径**（发版时两处一起改 ✓）
-export const APP_VERSION = "1.4.0"
+export const APP_VERSION = "1.4.1"
 
 // ==================== 文案（写成常量 ⇒ 改字不用翻代码 ✓）====================
 const Array[string] CREDITS = [
@@ -29,9 +29,8 @@ const Array[string] DISCLAIMER = [
 ]
 
 // 链接（点击用系统默认浏览器打开 ✓）
+const SITE_URL = "https://foxmusic.foxnan.com"      // 官方网站
 const REPO_URL = "https://github.com/foxnangang/FoxMusic"
-const REL_URL = "https://github.com/foxnangang/FoxMusic/releases"
-const BLOG_URL = "https://www.foxnan.com"
 const NEWS_URL = "https://hot.foxnan.com/"         // AI 快讯
 const LEADS_URL = "https://v.foxnan.com/"          // AI 获客工具
 const FOXKIT_URL = "https://dy.foxnan.com/"        // FoxKit 创作者工具箱
@@ -146,27 +145,24 @@ func build_body(OverlayDialog ov): VBox {
     var cards = SDL3.createHBox({h: 68, pad_x: 0, pad_y: 0, spacing: 10})
     float subW = (innerW - 20.0) / 3.0 - 26.0
     cards.add(info_card("自动更新", "已启用 · SHA-256 校验", subW), {grow: 1, shrink: 1, basis: 190, align: 3})
-    cards.add(info_card("运行平台", "Windows x64 · 单文件", subW), {grow: 1, shrink: 1, basis: 190, align: 3})
+    cards.add(info_card("运行平台", "Windows / Linux · 单文件", subW), {grow: 1, shrink: 1, basis: 190, align: 3})
     cards.add(info_card("支持音源", "酷我 / 网易云 / 酷狗 等 5 个", subW), {grow: 1, shrink: 1, basis: 190, align: 3})
     root.add(cards, {grow: 0, shrink: 0, align: 3})
 
     root.add(SDL3.createSeparator({w: innerW, color: COLOR_LINE, thickness: 1}),
              {grow: 0, shrink: 0, align: 3})
 
-    // ---- ③ 链接按钮（两行：项目/资讯 与 创作者工具；网址取自 Fox-Panel 关于页同一套 ✓）----
+    // ---- ③ 链接按钮（两行：官方网站/GitHub 与 作者生态；2027-01-02 收敛 ✓）----
     var links1 = SDL3.dialogButtonRow([
-        link_button("GitHub 仓库", REPO_URL, 116),
-        link_button("AI 快讯", NEWS_URL, 90),
-        link_button("AI 获客工具", LEADS_URL, 112),
-        link_button("Releases 下载", REL_URL, 126)
-    ], 10)
+        link_button("官方网站", SITE_URL, 116),
+        link_button("GitHub 仓库", REPO_URL, 116)
+    ], 12)
     root.add(links1, {grow: 0, shrink: 0, align: 3})
     var links2 = SDL3.dialogButtonRow([
-        link_button("FoxKit 创作者工具箱", FOXKIT_URL, 164),
-        link_button("抖音作品下载", DYDL_URL, 116),
-        link_button("视频号下载", WXDL_URL, 100),
-        link_button("作者博客", BLOG_URL, 90)
-    ], 10)
+        link_button("AI 快讯", NEWS_URL, 92),
+        link_button("AI 获客工具", LEADS_URL, 114),
+        link_button("FoxKit 创作者工具箱", FOXKIT_URL, 168)
+    ], 12)
     root.add(links2, {grow: 0, shrink: 0, align: 3})
 
     root.add(SDL3.createSeparator({w: innerW, color: COLOR_LINE, thickness: 1}),
